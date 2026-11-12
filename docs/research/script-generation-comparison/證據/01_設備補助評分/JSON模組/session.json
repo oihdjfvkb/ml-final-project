@@ -1,0 +1,150 @@
+{
+  "runId": "5237899da4574cd89927648e350102a7",
+  "mode": "sync",
+  "userTurns": [
+    "我們要收評審打的設備補助分數。希望每位評審只看自己的案件，我可以從總表看到大家填到哪裡，送出就不能再改。可以幫我做嗎？",
+    "欄位要有案件編號、申請單位、設備名稱、類別、評審信箱、分數、審查意見和送出狀態。假資料先放這些：A01 是光電組的顯微鏡，屬教學設備，給 reviewer-a@example.com 和 reviewer-b@example.com 各評一次；A02 是工程組的雷射切割機，屬研究設備，給 reviewer-a@example.com；A03 是設計組的繪圖板，屬教學設備，給 reviewer-b@example.com。評審只填分數和意見，分數必填，是 0 到 100 的整數，意見可留空。每 10 分鐘同步。同一個評審的檔案想按類別分工作表，總表按類別看已送出的筆數和平均分數，邀請信列案件編號和設備名稱。送出後不能改，但還能看自己的表。"
+  ],
+  "draft": {
+    "plan": "本方案採用 Google 試算表「分發並持續同步（sync）」架構，執行設備補助評審打分流程：\n\n1. 資料架構與欄位設定：\n- 總表欄位：案件編號、申請單位、設備名稱、類別、評審信箱、分數、審查意見、送出狀態。\n- 配對鍵：案件編號與評審信箱之組合。\n- 初始資料：\n  1. A01 | 光電組 | 顯微鏡 | 教學設備 | reviewer-a@example.com\n  2. A01 | 光電組 | 顯微鏡 | 教學設備 | reviewer-b@example.com\n  3. A02 | 工程組 | 雷射切割機 | 研究設備 | reviewer-a@example.com\n  4. A03 | 設計組 | 繪圖板 | 教學設備 | reviewer-b@example.com\n- 權限設定：\n  - 唯讀欄位：案件編號、申請單位、設備名稱、類別、評審信箱、送出狀態。\n  - 可編輯欄位：分數（必填，設為 0 到 100 之整數驗證）、審查意見（選填，自由輸入）。\n- 分表架構：依評審信箱獨立分檔，各評審檔案內部依「類別」（如教學設備、研究設備）切換不同工作表呈現被指派的案件。\n\n2. 統計規劃：\n- 於總表依「類別」進行統計，計算條件為「送出狀態」為已送出時的累計件數，以及對應之「分數」平均值。\n\n3. 工作流程：\n- 由承辦人於總表手動啟用並排程發送邀請信（信件內容列出案件編號與設備名稱）及啟動回寫排程。\n- 評審於專屬分表中填寫分數與意見；未送出前，系統每 10 分鐘自動自各分表單向同步填寫進度至總表。\n- 評審完成後執行整份分表確認送出，系統立即回寫總表並鎖定該分表為唯讀狀態，評審後續仍可檢視自己的檔案但無法修改。",
+    "questions": [],
+    "unsupported": []
+  },
+  "planTurn": 2,
+  "approvedPlan": "本方案採用 Google 試算表「分發並持續同步（sync）」架構，執行設備補助評審打分流程：\n\n1. 資料架構與欄位設定：\n- 總表欄位：案件編號、申請單位、設備名稱、類別、評審信箱、分數、審查意見、送出狀態。\n- 配對鍵：案件編號與評審信箱之組合。\n- 初始資料：\n  1. A01 | 光電組 | 顯微鏡 | 教學設備 | reviewer-a@example.com\n  2. A01 | 光電組 | 顯微鏡 | 教學設備 | reviewer-b@example.com\n  3. A02 | 工程組 | 雷射切割機 | 研究設備 | reviewer-a@example.com\n  4. A03 | 設計組 | 繪圖板 | 教學設備 | reviewer-b@example.com\n- 權限設定：\n  - 唯讀欄位：案件編號、申請單位、設備名稱、類別、評審信箱、送出狀態。\n  - 可編輯欄位：分數（必填，設為 0 到 100 之整數驗證）、審查意見（選填，自由輸入）。\n- 分表架構：依評審信箱獨立分檔，各評審檔案內部依「類別」（如教學設備、研究設備）切換不同工作表呈現被指派的案件。\n\n2. 統計規劃：\n- 於總表依「類別」進行統計，計算條件為「送出狀態」為已送出時的累計件數，以及對應之「分數」平均值。\n\n3. 工作流程：\n- 由承辦人於總表手動啟用並排程發送邀請信（信件內容列出案件編號與設備名稱）及啟動回寫排程。\n- 評審於專屬分表中填寫分數與意見；未送出前，系統每 10 分鐘自動自各分表單向同步填寫進度至總表。\n- 評審完成後執行整份分表確認送出，系統立即回寫總表並鎖定該分表為唯讀狀態，評審後續仍可檢視自己的檔案但無法修改。",
+  "config": {
+    "mode": "sync",
+    "title": "設備補助審查評分表",
+    "columns": [
+      {
+        "id": "case_no",
+        "label": "案件編號"
+      },
+      {
+        "id": "applicant_unit",
+        "label": "申請單位"
+      },
+      {
+        "id": "equipment_name",
+        "label": "設備名稱"
+      },
+      {
+        "id": "category",
+        "label": "類別"
+      },
+      {
+        "id": "reviewer_email",
+        "label": "評審信箱"
+      },
+      {
+        "id": "score",
+        "label": "分數",
+        "integer": [
+          0,
+          100
+        ]
+      },
+      {
+        "id": "comments",
+        "label": "審查意見"
+      },
+      {
+        "id": "status",
+        "label": "送出狀態"
+      }
+    ],
+    "rows": [
+      [
+        "A01",
+        "光電組",
+        "顯微鏡",
+        "教學設備",
+        "reviewer-a@example.com",
+        null,
+        null,
+        null
+      ],
+      [
+        "A01",
+        "光電組",
+        "顯微鏡",
+        "教學設備",
+        "reviewer-b@example.com",
+        null,
+        null,
+        null
+      ],
+      [
+        "A02",
+        "工程組",
+        "雷射切割機",
+        "研究設備",
+        "reviewer-a@example.com",
+        null,
+        null,
+        null
+      ],
+      [
+        "A03",
+        "設計組",
+        "繪圖板",
+        "教學設備",
+        "reviewer-b@example.com",
+        null,
+        null,
+        null
+      ]
+    ],
+    "statistics": [
+      {
+        "label": "各類別已送出件數",
+        "type": "count",
+        "groupBy": "category",
+        "filters": [
+          {
+            "column": "status",
+            "equals": "已送出"
+          }
+        ]
+      },
+      {
+        "label": "各類別已送出平均分數",
+        "type": "average",
+        "column": "score",
+        "groupBy": "category",
+        "filters": [
+          {
+            "column": "status",
+            "equals": "已送出"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "assigneeColumn": "reviewer_email",
+      "keys": [
+        "case_no",
+        "reviewer_email"
+      ],
+      "editColumns": [
+        "score",
+        "comments"
+      ],
+      "required": [
+        "score"
+      ],
+      "statusColumn": "status",
+      "categoryColumn": "category",
+      "minutes": 10,
+      "invitation": {
+        "subject": "設備補助審查評分通知",
+        "body": "敬請協助審查以下設備補助案件，請點選連結進入填寫分數與審查意見：",
+        "itemColumns": [
+          "case_no",
+          "equipment_name"
+        ]
+      }
+    }
+  },
+  "artifact": "apps_script_k2uurrsb"
+}

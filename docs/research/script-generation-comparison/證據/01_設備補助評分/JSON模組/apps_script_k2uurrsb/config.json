@@ -1,0 +1,134 @@
+{
+  "mode": "sync",
+  "title": "設備補助審查評分表",
+  "columns": [
+    {
+      "id": "case_no",
+      "label": "案件編號"
+    },
+    {
+      "id": "applicant_unit",
+      "label": "申請單位"
+    },
+    {
+      "id": "equipment_name",
+      "label": "設備名稱"
+    },
+    {
+      "id": "category",
+      "label": "類別"
+    },
+    {
+      "id": "reviewer_email",
+      "label": "評審信箱"
+    },
+    {
+      "id": "score",
+      "label": "分數",
+      "integer": [
+        0,
+        100
+      ]
+    },
+    {
+      "id": "comments",
+      "label": "審查意見"
+    },
+    {
+      "id": "status",
+      "label": "送出狀態"
+    }
+  ],
+  "rows": [
+    [
+      "A01",
+      "光電組",
+      "顯微鏡",
+      "教學設備",
+      "reviewer-a@example.com",
+      null,
+      null,
+      null
+    ],
+    [
+      "A01",
+      "光電組",
+      "顯微鏡",
+      "教學設備",
+      "reviewer-b@example.com",
+      null,
+      null,
+      null
+    ],
+    [
+      "A02",
+      "工程組",
+      "雷射切割機",
+      "研究設備",
+      "reviewer-a@example.com",
+      null,
+      null,
+      null
+    ],
+    [
+      "A03",
+      "設計組",
+      "繪圖板",
+      "教學設備",
+      "reviewer-b@example.com",
+      null,
+      null,
+      null
+    ]
+  ],
+  "statistics": [
+    {
+      "label": "各類別已送出件數",
+      "type": "count",
+      "groupBy": "category",
+      "filters": [
+        {
+          "column": "status",
+          "equals": "已送出"
+        }
+      ]
+    },
+    {
+      "label": "各類別已送出平均分數",
+      "type": "average",
+      "column": "score",
+      "groupBy": "category",
+      "filters": [
+        {
+          "column": "status",
+          "equals": "已送出"
+        }
+      ]
+    }
+  ],
+  "workflow": {
+    "assigneeColumn": "reviewer_email",
+    "keys": [
+      "case_no",
+      "reviewer_email"
+    ],
+    "editColumns": [
+      "score",
+      "comments"
+    ],
+    "required": [
+      "score"
+    ],
+    "statusColumn": "status",
+    "categoryColumn": "category",
+    "minutes": 10,
+    "invitation": {
+      "subject": "設備補助審查評分通知",
+      "body": "敬請協助審查以下設備補助案件，請點選連結進入填寫分數與審查意見：",
+      "itemColumns": [
+        "case_no",
+        "equipment_name"
+      ]
+    }
+  }
+}

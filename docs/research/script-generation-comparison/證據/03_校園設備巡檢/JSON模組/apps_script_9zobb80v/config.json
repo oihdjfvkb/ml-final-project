@@ -1,0 +1,144 @@
+{
+  "mode": "sync",
+  "title": "校園設備檢查表",
+  "columns": [
+    {
+      "id": "equipment_id",
+      "label": "設備編號"
+    },
+    {
+      "id": "space_name",
+      "label": "空間名稱"
+    },
+    {
+      "id": "equipment_name",
+      "label": "設備名稱"
+    },
+    {
+      "id": "assignee_email",
+      "label": "負責人信箱"
+    },
+    {
+      "id": "inspection_result",
+      "label": "檢查結果",
+      "options": [
+        "正常",
+        "異常"
+      ]
+    },
+    {
+      "id": "safety_score",
+      "label": "安全分數",
+      "integer": [
+        0,
+        100
+      ]
+    },
+    {
+      "id": "issue_description",
+      "label": "異常說明"
+    },
+    {
+      "id": "submission_status",
+      "label": "送出狀態"
+    }
+  ],
+  "rows": [
+    [
+      "E01",
+      "圖書館",
+      "滅火器",
+      "inspector-a@example.com",
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      "E01",
+      "體育館",
+      "滅火器",
+      "inspector-b@example.com",
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      "E02",
+      "圖書館",
+      "消防燈",
+      "inspector-a@example.com",
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      "E03",
+      "體育館",
+      "消防燈",
+      "inspector-b@example.com",
+      null,
+      null,
+      null,
+      null
+    ]
+  ],
+  "statistics": [
+    {
+      "label": "異常筆數",
+      "type": "count",
+      "groupBy": "space_name",
+      "filters": [
+        {
+          "column": "submission_status",
+          "equals": "已送出"
+        },
+        {
+          "column": "inspection_result",
+          "equals": "異常"
+        }
+      ]
+    },
+    {
+      "label": "平均安全分數",
+      "type": "average",
+      "column": "safety_score",
+      "groupBy": "space_name",
+      "filters": [
+        {
+          "column": "submission_status",
+          "equals": "已送出"
+        }
+      ]
+    }
+  ],
+  "workflow": {
+    "assigneeColumn": "assignee_email",
+    "keys": [
+      "equipment_id",
+      "space_name"
+    ],
+    "editColumns": [
+      "inspection_result",
+      "safety_score",
+      "issue_description"
+    ],
+    "required": [
+      "inspection_result",
+      "safety_score"
+    ],
+    "statusColumn": "submission_status",
+    "categoryColumn": "space_name",
+    "minutes": 10,
+    "invitation": {
+      "subject": "校園設備檢查任務通知",
+      "body": "請協助前往指定空間進行設備檢查，填寫檢查結果、安全分數與異常說明，確認無誤後請送出表單。",
+      "itemColumns": [
+        "equipment_id",
+        "space_name"
+      ]
+    }
+  }
+}

@@ -1,0 +1,2 @@
+finishReason=STOP
+syntaxExitCode=0

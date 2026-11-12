@@ -1,0 +1,160 @@
+{
+  "runId": "174039a2f92e483f923e27ceb01975ce",
+  "mode": "sync",
+  "userTurns": [
+    "我們要分派不同人檢查校園各空間的設備，讓每人只看負責的項目，主管從總表定期掌握進度，檢查完成送出後就不能再改。可以幫我建立嗎？",
+    "先用假資料。欄位有設備編號、空間名稱、設備名稱、負責人信箱、檢查結果、安全分數、異常說明、送出狀態。設備編號加空間名稱是每筆的辨識方式。E01 是圖書館的滅火器，由 inspector-a@example.com 負責；E01 也有一台在體育館，由 inspector-b@example.com 負責；E02 是圖書館的消防燈，由 inspector-a@example.com 負責；E03 是體育館的消防燈，由 inspector-b@example.com 負責。檢查人員只填檢查結果、安全分數和異常說明；檢查結果必填，選項是正常或異常；安全分數必填 0 到 100 整數；異常說明可空白。每 10 分鐘同步。每人一個檔案，按空間分頁，寄信列設備編號及空間，總表按空間統計已送出且結果異常的筆數和已送出安全分數的平均。送出後還能查看但不能修改。"
+  ],
+  "draft": {
+    "plan": "依需求採用 sync（分發並持續同步）模式規劃如下：\n\n1. 資料結構與總表規劃：\n   - 總表欄位包含：設備編號、空間名稱、設備名稱、負責人信箱、檢查結果、安全分數、異常說明、送出狀態。\n   - 辨識配對鍵：採用「設備編號 + 空間名稱」複合鍵。\n   - 初始指派假資料：\n     • E01、圖書館、滅火器、inspector-a@example.com\n     • E01、體育館、滅火器、inspector-b@example.com\n     • E02、圖書館、消防燈、inspector-a@example.com\n     • E03、體育館、消防燈、inspector-b@example.com\n\n2. 分發與權限設定：\n   - 依「負責人信箱」為每位檢查人員建立專屬分表檔案，檔案內依「空間名稱」切分工作表（分頁）。\n   - 可編輯欄位：\n     • 檢查結果：必填，提供下拉選單「正常」、「異常」。\n     • 安全分數：必填，資料驗證限制為 0 到 100 之整數。\n     • 異常說明：選填，自由輸入文字。\n   - 唯讀欄位：設備編號、空間名稱、設備名稱、負責人信箱、送出狀態。\n   - 邀請信通知：由承辦人啟用後發送，內容列出設備編號與空間名稱。\n\n3. 同步與送出流程：\n   - 排程同步：由承辦人啟用定時排程，每 10 分鐘自動將尚未送出的分表內容單向回寫至總表。\n   - 完成送出：檢查人員確認整份分表填寫完畢後執行一次性送出，系統立即觸發回寫並將送出狀態更新為已送出；送出後分表自動設為保護/唯讀狀態，人員仍可查看但無法編輯修改。\n\n4. 統計規劃：\n   - 總表依「空間名稱」分組計算：\n     • 異常筆數：統計條件為「送出狀態為已送出」且「檢查結果為異常」之筆數。\n     • 平均安全分數：統計條件為「送出狀態為已送出」之安全分數平均值。",
+    "questions": [],
+    "unsupported": []
+  },
+  "planTurn": 2,
+  "approvedPlan": "依需求採用 sync（分發並持續同步）模式規劃如下：\n\n1. 資料結構與總表規劃：\n   - 總表欄位包含：設備編號、空間名稱、設備名稱、負責人信箱、檢查結果、安全分數、異常說明、送出狀態。\n   - 辨識配對鍵：採用「設備編號 + 空間名稱」複合鍵。\n   - 初始指派假資料：\n     • E01、圖書館、滅火器、inspector-a@example.com\n     • E01、體育館、滅火器、inspector-b@example.com\n     • E02、圖書館、消防燈、inspector-a@example.com\n     • E03、體育館、消防燈、inspector-b@example.com\n\n2. 分發與權限設定：\n   - 依「負責人信箱」為每位檢查人員建立專屬分表檔案，檔案內依「空間名稱」切分工作表（分頁）。\n   - 可編輯欄位：\n     • 檢查結果：必填，提供下拉選單「正常」、「異常」。\n     • 安全分數：必填，資料驗證限制為 0 到 100 之整數。\n     • 異常說明：選填，自由輸入文字。\n   - 唯讀欄位：設備編號、空間名稱、設備名稱、負責人信箱、送出狀態。\n   - 邀請信通知：由承辦人啟用後發送，內容列出設備編號與空間名稱。\n\n3. 同步與送出流程：\n   - 排程同步：由承辦人啟用定時排程，每 10 分鐘自動將尚未送出的分表內容單向回寫至總表。\n   - 完成送出：檢查人員確認整份分表填寫完畢後執行一次性送出，系統立即觸發回寫並將送出狀態更新為已送出；送出後分表自動設為保護/唯讀狀態，人員仍可查看但無法編輯修改。\n\n4. 統計規劃：\n   - 總表依「空間名稱」分組計算：\n     • 異常筆數：統計條件為「送出狀態為已送出」且「檢查結果為異常」之筆數。\n     • 平均安全分數：統計條件為「送出狀態為已送出」之安全分數平均值。",
+  "config": {
+    "mode": "sync",
+    "title": "校園設備檢查表",
+    "columns": [
+      {
+        "id": "equipment_id",
+        "label": "設備編號"
+      },
+      {
+        "id": "space_name",
+        "label": "空間名稱"
+      },
+      {
+        "id": "equipment_name",
+        "label": "設備名稱"
+      },
+      {
+        "id": "assignee_email",
+        "label": "負責人信箱"
+      },
+      {
+        "id": "inspection_result",
+        "label": "檢查結果",
+        "options": [
+          "正常",
+          "異常"
+        ]
+      },
+      {
+        "id": "safety_score",
+        "label": "安全分數",
+        "integer": [
+          0,
+          100
+        ]
+      },
+      {
+        "id": "issue_description",
+        "label": "異常說明"
+      },
+      {
+        "id": "submission_status",
+        "label": "送出狀態"
+      }
+    ],
+    "rows": [
+      [
+        "E01",
+        "圖書館",
+        "滅火器",
+        "inspector-a@example.com",
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "E01",
+        "體育館",
+        "滅火器",
+        "inspector-b@example.com",
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "E02",
+        "圖書館",
+        "消防燈",
+        "inspector-a@example.com",
+        null,
+        null,
+        null,
+        null
+      ],
+      [
+        "E03",
+        "體育館",
+        "消防燈",
+        "inspector-b@example.com",
+        null,
+        null,
+        null,
+        null
+      ]
+    ],
+    "statistics": [
+      {
+        "label": "異常筆數",
+        "type": "count",
+        "groupBy": "space_name",
+        "filters": [
+          {
+            "column": "submission_status",
+            "equals": "已送出"
+          },
+          {
+            "column": "inspection_result",
+            "equals": "異常"
+          }
+        ]
+      },
+      {
+        "label": "平均安全分數",
+        "type": "average",
+        "column": "safety_score",
+        "groupBy": "space_name",
+        "filters": [
+          {
+            "column": "submission_status",
+            "equals": "已送出"
+          }
+        ]
+      }
+    ],
+    "workflow": {
+      "assigneeColumn": "assignee_email",
+      "keys": [
+        "equipment_id",
+        "space_name"
+      ],
+      "editColumns": [
+        "inspection_result",
+        "safety_score",
+        "issue_description"
+      ],
+      "required": [
+        "inspection_result",
+        "safety_score"
+      ],
+      "statusColumn": "submission_status",
+      "categoryColumn": "space_name",
+      "minutes": 10,
+      "invitation": {
+        "subject": "校園設備檢查任務通知",
+        "body": "請協助前往指定空間進行設備檢查，填寫檢查結果、安全分數與異常說明，確認無誤後請送出表單。",
+        "itemColumns": [
+          "equipment_id",
+          "space_name"
+        ]
+      }
+    }
+  },
+  "artifact": "apps_script_9zobb80v"
+}

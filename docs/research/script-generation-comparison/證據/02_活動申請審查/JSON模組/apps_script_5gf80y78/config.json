@@ -1,0 +1,126 @@
+{
+  "mode": "sync",
+  "title": "活動申請審查總表",
+  "columns": [
+    {
+      "id": "application_id",
+      "label": "申請編號"
+    },
+    {
+      "id": "activity_name",
+      "label": "活動名稱"
+    },
+    {
+      "id": "activity_category",
+      "label": "活動類別"
+    },
+    {
+      "id": "applicant_unit",
+      "label": "申請單位"
+    },
+    {
+      "id": "reviewer_email",
+      "label": "審查人信箱"
+    },
+    {
+      "id": "review_result",
+      "label": "審查結果",
+      "options": [
+        "通過",
+        "退回"
+      ]
+    },
+    {
+      "id": "review_comments",
+      "label": "審查意見"
+    },
+    {
+      "id": "submission_status",
+      "label": "送出狀態"
+    }
+  ],
+  "rows": [
+    [
+      "A01",
+      "校園音樂會",
+      "文化類",
+      "音樂社",
+      "reviewer-a@example.com",
+      null,
+      null,
+      null
+    ],
+    [
+      "A01",
+      "校園音樂會",
+      "文化類",
+      "音樂社",
+      "reviewer-b@example.com",
+      null,
+      null,
+      null
+    ],
+    [
+      "A02",
+      "球賽",
+      "體育類",
+      "體育社",
+      "reviewer-a@example.com",
+      null,
+      null,
+      null
+    ],
+    [
+      "A03",
+      "讀書會",
+      "文化類",
+      "圖書館",
+      "reviewer-b@example.com",
+      null,
+      null,
+      null
+    ]
+  ],
+  "statistics": [
+    {
+      "label": "已送出且通過件數",
+      "type": "count",
+      "groupBy": "activity_category",
+      "filters": [
+        {
+          "column": "submission_status",
+          "equals": "已送出"
+        },
+        {
+          "column": "review_result",
+          "equals": "通過"
+        }
+      ]
+    }
+  ],
+  "workflow": {
+    "assigneeColumn": "reviewer_email",
+    "keys": [
+      "application_id",
+      "reviewer_email"
+    ],
+    "editColumns": [
+      "review_result",
+      "review_comments"
+    ],
+    "required": [
+      "review_result"
+    ],
+    "statusColumn": "submission_status",
+    "categoryColumn": "activity_category",
+    "minutes": 15,
+    "invitation": {
+      "subject": "活動申請審查邀請通知",
+      "body": "您好，您有新的活動申請審查案件，請至分配的試算表查看並填寫審查結果與意見。",
+      "itemColumns": [
+        "application_id",
+        "activity_name"
+      ]
+    }
+  }
+}
