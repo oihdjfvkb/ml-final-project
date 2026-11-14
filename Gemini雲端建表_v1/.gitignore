@@ -1,0 +1,10 @@
+outputs/
+__pycache__/
+*.py[cod]
+.venv/
+部署測試依賴/
+*.evn
+*.env
+.env.*
+client_secret*.json
+oauth-client*.json
