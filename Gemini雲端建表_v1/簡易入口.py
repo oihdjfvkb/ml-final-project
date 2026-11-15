@@ -16,6 +16,8 @@ from urllib.parse import urlsplit, parse_qs, urlencode
 from pathlib import Path
 from tkinter import messagebox, scrolledtext, simpledialog, ttk
 
+from invitation_review import format_invitation_review
+
 HERE = Path(__file__).resolve().parent
 # Keep the GUI windowless while giving the command-line worker its piped stdin/stdout.
 WORKER_PYTHON = sys.executable
@@ -53,11 +55,64 @@ def deployment_review(config):
     return "\n".join(lines)
 
 
+class InvitationReviewDialog(simpledialog.Dialog):
+    def __init__(self, parent, review, invitation):
+        self.review = review
+        self.invitation = invitation
+        super().__init__(parent, title="核對建表設定")
+
+    def body(self, master):
+        preview = scrolledtext.ScrolledText(master, width=68, height=18, wrap="word")
+        preview.pack(fill="both", expand=True, padx=10, pady=8)
+        preview.insert("1.0", self.review + "\n\n" + format_invitation_review(self.invitation))
+        preview.configure(state="disabled")
+        ttk.Label(master, text="寄送前會預覽每封信代入變數後的完整內容，含分表連結和送出說明。",
+                  wraplength=500).pack(anchor="w", padx=10)
+        self.reviewed = tk.BooleanVar(master, value=False)
+        check = ttk.Checkbutton(master, text="我已核對共用與個別信件的主旨及內文",
+                                variable=self.reviewed, command=self.update_confirm_button)
+        check.pack(anchor="w", padx=10, pady=8)
+        return check
+
+    def buttonbox(self):
+        buttons = ttk.Frame(self)
+        buttons.pack(pady=(0, 10))
+        self.confirm_button = ttk.Button(buttons, text="確認並繼續", command=self.ok, state="disabled")
+        self.confirm_button.pack(side="left", padx=5)
+        ttk.Button(buttons, text="取消", command=self.cancel).pack(side="left", padx=5)
+        self.bind("<Escape>", self.cancel)
+
+    def update_confirm_button(self):
+        self.confirm_button.configure(state="normal" if self.reviewed.get() else "disabled")
+
+    def validate(self):
+        return self.reviewed.get()
+
+    def apply(self):
+        self.result = True
+
+
+def confirm_deployment(parent, config):
+    review = deployment_review(config)
+    edit_hint = "\n\n若設定不符，取消後輸入想改的地方，再按「送出回覆或提問」。"
+    if config["mode"] == "quick":
+        return messagebox.askokcancel("核對建表設定", review + edit_hint, parent=parent)
+    invitation = config["workflow"].get("invitation") or {
+        "subject": "填寫邀請", "body": "請開啟下方連結填寫。",
+    }
+    return InvitationReviewDialog(parent, review + edit_hint, invitation).result is True
+
+
 def local_usage_guide(config):
     lines = ["開啟總表，核對「資料」分頁的欄位和內容。"]
     flow = config.get("workflow")
     if flow:
-        lines.append("承辦人：到總表「管理」寄送邀請。填寫者用受邀帳號開啟自己的分表。")
+        lines.extend([
+            "承辦人：到總表「管理」的「全部填寫者」列點「寄送所有待寄邀請」。",
+            "核對各封信的主旨、內文、分表連結和送出說明。信件文字在建表前確認。",
+            "核對後按「確認並寄出」，等頁面列出各封結果。個別信件可以從對應填寫者的「寄送邀請」開啟。",
+            "填寫者用受邀帳號開啟自己的分表。詳細步驟和寄送紀錄可在雲端使用說明中查看。",
+        ])
         if flow.get("submissionActor") == "assignee":
             lines.append("填寫者在「送出」分頁勾選送出，等狀態顯示已回寫並鎖定。")
         else:
@@ -97,7 +152,7 @@ class Window:
         self.auto_continue = False
         self.after_worker_exit = None
         self.completed_task = False
-        self.chat_worker = False
+        self.pending_chat = None
         self.busy_since = None
         self.busy_text = ""
         self.link_count = 0
@@ -121,11 +176,6 @@ class Window:
         ttk.Button(buttons, text="開始新任務", command=self.start).pack(side="left", padx=(0, 5))
         ttk.Button(buttons, text="送出回覆或提問", command=self.send).pack(side="left", padx=5)
         ttk.Button(buttons, text="確認方案並開始建表", command=self.confirm_plan).pack(side="left", padx=5)
-        cloud = ttk.Frame(frame)
-        cloud.pack(fill="x", pady=4)
-        self.cloud_buttons = cloud
-        self.revise_button = ttk.Button(cloud, text="重新修改", command=lambda: self.start(revise=True))
-        self.edit_draft_button = ttk.Button(cloud, text="修改需求", command=lambda: self.start(revise=True, draft_only=True))
         self.selection = ttk.Label(frame, wraplength=840)
         self.selection.pack(anchor="w")
         self.update_selection()
@@ -187,7 +237,7 @@ class Window:
         self.log.tag_bind(tag, "<Enter>", lambda event: self.log.configure(cursor="hand2"))
         self.log.tag_bind(tag, "<Leave>", lambda event: self.log.configure(cursor=""))
 
-    def start(self, revise=False, draft_only=False):
+    def start(self, revise=False, draft_only=False, *, request=None):
         if not revise and self.process is not None and self.waiting and self.process.poll() is None:
             if not self.entry.get("1.0", "end").strip():
                 messagebox.showwarning("請輸入需求", "請先描述你想建立的表格。")
@@ -197,7 +247,8 @@ class Window:
         if self.process is not None:
             messagebox.showinfo("任務進行中", "請等待目前操作完成。")
             return
-        request = self.entry.get("1.0", "end").strip()
+        if request is None:
+            request = self.entry.get("1.0", "end").strip()
         if not request:
             messagebox.showwarning("請輸入需求", "請先描述想修改的地方。" if revise else "請先描述你想建立的表格。")
             return
@@ -207,8 +258,8 @@ class Window:
         if revise:
             try:
                 original = json.loads((self.run_folder / "session.json").read_text(encoding="utf-8"))
-                if not original.get("config") or not original.get("artifact"):
-                    raise ValueError("請選擇已產生 Apps Script 的任務。")
+                if not original.get("approvedPlan"):
+                    raise ValueError("請先確認原任務的方案。")
             except (OSError, ValueError) as exc:
                 messagebox.showerror("無法重新修改", str(exc))
                 return
@@ -249,8 +300,6 @@ class Window:
         self.auto_continue = False
         self.run_folder = None
         self.completed_task = False
-        self.revise_button.pack_forget()
-        self.edit_draft_button.pack_forget()
         self.stop_callback()
         self.line_buffer = ""
         self.update_selection()
@@ -259,7 +308,8 @@ class Window:
         self.initial_request = request
         self.set_busy("正在啟動任務")
         threading.Thread(target=self.read_output, args=(self.process,), daemon=True).start()
-        self.entry.delete("1.0", "end")
+        if self.entry.get("1.0", "end").strip() == request:
+            self.entry.delete("1.0", "end")
 
     def read_output(self, process):
         while True:
@@ -315,10 +365,13 @@ class Window:
         if exit_code is not None:
             self.process = None
             self.waiting = False
-            if self.chat_worker:
-                self.chat_worker = False
-                self.ready("可繼續提問，或按「重新修改」另建新版。" if exit_code == 0
-                           else "回覆未完成，請查看下方紀錄後再試。")
+            if self.pending_chat is not None:
+                text, self.pending_chat = self.pending_chat, None
+                if exit_code == 0:
+                    self.ready("可繼續提問，或直接輸入想修改的地方後送出。")
+                    self.root.after_idle(lambda: self.offer_revision(text))
+                else:
+                    self.ready("回覆未完成，請查看下方紀錄後再試。")
             else:
                 self.ready("本機步驟已結束。" if exit_code == 0 else "這次操作未完成。下方有原因和接續方式。")
             if self.after_worker_exit is not None:
@@ -335,9 +388,7 @@ class Window:
 
     def show_completed(self, result):
         self.completed_task = True
-        self.edit_draft_button.pack_forget()
-        self.revise_button.pack(side="left", padx=5)
-        self.ready("建表完成。可送出回覆或提問；需要改表時，按「重新修改」。")
+        self.ready("建表完成。想提問或改表，直接輸入後按「送出回覆或提問」。")
         self.append("\n建表完成，請先核對總表。\n")
         if result.get("masterUrl"):
             self.append_link(result["masterUrl"])
@@ -359,6 +410,12 @@ class Window:
             draft = state.get("draft") or {}
         except (OSError, ValueError, TypeError, AttributeError) as exc:
             messagebox.showerror("無法確認方案", f"讀取目前方案失敗：{exc}")
+            return
+        if state.get("mode") != "quick" and (
+            not draft.get("invitation") or draft["invitation"] != state.get("confirmedInvitation")
+        ):
+            messagebox.showinfo("請先確認信件", "請核對共用與個別文案，輸入「確認信件」並按「送出回覆或提問」。",
+                                parent=self.root)
             return
         if draft.get("questions"):
             messagebox.showinfo("請先回答問題", "請先回答方案中列出的問題，再確認建表。")
@@ -454,7 +511,7 @@ class Window:
                 return
             self.next_stage()
 
-    def resume_planning(self, *, build=False):
+    def resume_planning(self, *, build=False, request=None):
         key_file = HERE / ".evn"
         if not key_file.is_file():
             messagebox.showerror("找不到設定檔", "找不到專案資料夾中的 .evn。")
@@ -476,10 +533,11 @@ class Window:
         self.waiting = False
         self.output_tail = ""
         self.line_buffer = ""
-        self.initial_request = None
+        self.initial_request = request
         self.auto_continue = build
         self.set_busy("正在載入原任務")
         threading.Thread(target=self.read_output, args=(self.process,), daemon=True).start()
+        return True
 
     def next_stage(self):
         self.auto_continue = False
@@ -509,6 +567,11 @@ class Window:
         if cloud.get("initialization"):
             self.show_completed(cloud["initialization"])
             return
+        if state["mode"] != "quick" and (
+            not state.get("confirmedInvitation") or state["confirmedInvitation"] != state.get("approvedInvitation")
+        ):
+            self.ready("信件內容尚未確認。請輸入想核對或修改的地方，再按「送出回覆或提問」接續原方案。")
+            return
         if cloud.get("browserInit") and cloud.get("webAppUrl"):
             if cloud.get("access") != "MYSELF":
                 self.append("此任務使用舊版分帳入口。請開新任務以使用總表管理流程。\n")
@@ -534,10 +597,8 @@ class Window:
         if cloud and not cloud.get("browserInit"):
             self.append("這個任務已有舊版部署。請開新任務使用新版建表流程。\n")
             return
-        review = deployment_review(state["config"])
-        self.edit_draft_button.pack(side="left", padx=5)
-        if not messagebox.askokcancel("核對建表設定", review + "\n\n若設定不符，取消後輸入需求並按「修改需求」。"):
-            self.ready("已取消這次建表。可再按「確認方案並開始建表」，或按「修改需求」。")
+        if not confirm_deployment(self.root, state["config"]):
+            self.ready("已取消這次建表。可再確認建表，或輸入想改的地方，再按「送出回覆或提問」。")
             return
         title = state.get("fileTitle")
         if not title:
@@ -620,8 +681,10 @@ class Window:
             self.process.stdin.flush()
             self.waiting = False
             self.output_tail = ""
-            stage = "正在產生設定與 Apps Script" if text == "確認" else (
-                "正在切換任務" if internal else "AI 正在整理需求")
+            stage = {
+                "確認": "正在產生設定與 Apps Script",
+                "確認信件": "正在記錄邀請信確認",
+            }.get(text, "正在切換任務" if internal else "AI 正在整理需求")
             self.set_busy(stage)
             if not internal:
                 self.append(f"\n你：{text}\n")
@@ -633,11 +696,36 @@ class Window:
         text = self.entry.get("1.0", "end").strip()
         if not text:
             return
-        if self.completed_task and self.process is None:
+        if self.process is not None or not self.run_folder:
+            if self.write(text):
+                self.entry.delete("1.0", "end")
+        elif self.completed_task:
             if self.start_post_build_chat(text):
                 self.entry.delete("1.0", "end")
-        elif self.write(text):
-            self.entry.delete("1.0", "end")
+        else:
+            try:
+                state = json.loads((self.run_folder / "session.json").read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("無法讀取任務", str(exc), parent=self.root)
+                return
+            if state.get("approvedPlan"):
+                self.start(revise=True, draft_only=True, request=text)
+            elif self.resume_planning(request=text):
+                self.entry.delete("1.0", "end")
+
+    def offer_revision(self, text):
+        if not self.completed_task or not self.run_folder or self.process is not None:
+            return
+        try:
+            history = (self.run_folder / "post-build-chat.jsonl").read_text(encoding="utf-8")
+            last = json.loads(history.rstrip().rsplit("\n", 1)[-1])
+        except (OSError, ValueError) as exc:
+            self.append(f"無法讀取這次回覆的修改狀態：{exc}\n")
+            return
+        if last.get("user") == " ".join(text.splitlines()).strip() and last.get("revisionRequested") is True:
+            if messagebox.askyesno("規劃新版", "要依這次的修改需求規劃新版嗎？確認新版方案後才會建表。",
+                                   parent=self.root):
+                self.start(revise=True, request=text)
 
     def start_post_build_chat(self, text):
         key_file = HERE / ".evn"
@@ -658,7 +746,7 @@ class Window:
         except OSError as exc:
             messagebox.showerror("無法送出", str(exc))
             return False
-        self.chat_worker = True
+        self.pending_chat = text
         self.auto_continue = False
         self.waiting = False
         self.output_tail = self.line_buffer = ""

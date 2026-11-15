@@ -138,13 +138,52 @@ function saveJson_(key, value) {
   properties_().setProperty(key, data);
 }
 
+function invitationOverrideKey_(jobId, recipient) {
+  return 'prototype:invitation:' + jobId + ':' + encodeURIComponent(recipient);
+}
+
+function buildJobRecord_(jobId, owner, plan) {
+  const {rows, ...config} = plan.config;
+  const job = {owner, config, status: 'building', count: plan.groups.size};
+  const overrides = config.workflow?.invitation?.recipientOverrides;
+  if (!overrides?.length) return job;
+
+  const entries = {};
+  for (const {recipient, ...copy} of overrides) {
+    const key = invitationOverrideKey_(jobId, email_(recipient));
+    // Keep long multilingual messages below the size limit of a single property.
+    const parts = JSON.stringify(copy).match(/[\s\S]{1,2000}/gu);
+    entries[key] = String(parts.length);
+    parts.forEach((part, index) => { entries[key + ':' + index] = part; });
+  }
+  properties_().setProperties(entries);
+  const {recipientOverrides, ...invitation} = config.workflow.invitation;
+  config.workflow = {...config.workflow, invitation};
+  job.hasInvitationOverrides = true;
+  return job;
+}
+
+function loadInvitationOverride_(jobId, recipient) {
+  const properties = properties_();
+  const key = invitationOverrideKey_(jobId, recipient);
+  const count = Number(properties.getProperty(key));
+  if (!count) return undefined;
+  let text = '';
+  for (let index = 0; index < count; index++) {
+    const part = properties.getProperty(key + ':' + index);
+    requireThat_(part !== null, '個別邀請信資料不完整，請重新核對建表結果');
+    text += part;
+  }
+  return JSON.parse(text);
+}
+
 function createFromJson(jsonText) {
   const owner = admin_(false);
   return withLock_(() => {
     const plan = validateConfig_(JSON.parse(jsonText));
     const jobId = Utilities.getUuid();
-    const {rows, ...config} = plan.config;
-    const job = {owner, config, status: 'building', count: plan.groups.size};
+    const job = buildJobRecord_(jobId, owner, plan);
+    const {config} = job;
     saveJson_(jobKey_(jobId), job);
     const master = SpreadsheetApp.create(config.title);
     job.masterId = master.getId();
@@ -210,8 +249,8 @@ function sendInvitation_(jobId, index, fromOwnerPage, approval) {
     const url = ScriptApp.getService().getUrl();
     requireThat_(url && url.endsWith('/exec'), '請先部署 Web App');
     const token = fromOwnerPage ? null : Utilities.getUuid() + Utilities.getUuid();
-    if (fromOwnerPage) requireThat_(approval && approval.fullBody === true, '請從寄送邀請頁確認完整信件後送出');
-    const message = invitationMessage_(jobId, job, group, fromOwnerPage, approval, linkForInvitation_(url, token, group));
+    const message = invitationMessage_(jobId, job, group, fromOwnerPage, linkForInvitation_(url, token, group));
+    if (fromOwnerPage) requireInvitationPreview_(approval, message);
     let receipt;
     if (fromOwnerPage) {
       receipt = recordInvitation_(index, group.assignee, message);
@@ -251,37 +290,61 @@ function invitationDraft_(job) {
   return job.config.workflow.invitation || {subject: '填寫邀請', body: '請開啟下方連結填寫。'};
 }
 
-function invitationMessage_(jobId, job, group, fromOwnerPage, approval, link) {
-    const invitation = invitationDraft_(job);
-    const subjectText = approval ? approval.subject : invitation.subject;
-    const bodyText = approval ? approval.body : invitation.body;
-    const fullBody = fromOwnerPage && approval && approval.fullBody === true;
-    requireThat_(typeof subjectText === 'string' && subjectText.trim() &&
-      !/[\x00-\x1f\x7f]/.test(subjectText) && subjectText.length <= 120 &&
-      typeof bodyText === 'string' && bodyText.trim() && bodyText.length <= (fullBody ? 30000 : 3500),
-      '請填寫主旨及內文。主旨限 120 字且不可換行，內文過長時請縮短後再試。');
-    let body = bodyText.trim();
-    if (fullBody) {
-      requireThat_(body.split(/\r?\n/).some(line => line.trim() === link),
-        '請保留此收件者的分表連結，並讓它單獨成行');
-    } else if (invitation.itemColumns) {
-      const columns = job.config.columns;
-      const assigneeColumn = columns.findIndex(column => column.id === job.config.workflow.assigneeColumn);
-      const itemColumns = invitation.itemColumns.map(id => columns.findIndex(column => column.id === id));
-      const items = masterContext_(job).rows.filter(row => email_(row[assigneeColumn]) === group.assignee)
-        .map(row => '• ' + itemColumns.map(index => row[index]).join('／'));
-      requireThat_(items.length > 0, '此帳號目前沒有分配項目');
-      body += '\n\n負責項目\n' + items.join('\n');
+function invitationSubjectPrefix_(jobId, title) {
+  return '[' + jobId + '] ' + title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 60) + '｜';
+}
+
+function invitationDetails_(job, assignedRows, fromOwnerPage, includeItems) {
+  const sections = [];
+  const {itemColumns} = invitationDraft_(job);
+  if (includeItems && itemColumns) {
+    const columns = job.config.columns;
+    const itemIndices = itemColumns.map(id => columns.findIndex(column => column.id === id));
+    const items = assignedRows()
+      .map(row => '• ' + itemIndices.map(index => row[index]).join('／'));
+    requireThat_(items.length > 0, '此帳號目前沒有分配項目');
+    sections.push('負責項目\n' + items.join('\n'));
+  }
+  if (fromOwnerPage) {
+    sections.push(job.config.workflow.submissionActor === 'assignee'
+      ? '填寫完成後，到分表的「送出」分頁勾選送出，並等待狀態更新。'
+      : '填寫完成後，請通知承辦人，由承辦人在總表確認送出。');
+  }
+  return sections;
+}
+
+function invitationMessage_(jobId, job, group, fromOwnerPage, link) {
+  const override = job.hasInvitationOverrides && loadInvitationOverride_(jobId, group.assignee);
+  const {subject, body} = invitationCopy_(invitationDraft_(job), override);
+  validateInvitationText_(subject, body);
+  const title = (typeof BUILD_REVISION !== 'undefined' && BUILD_REVISION.fileTitle) || job.config.title;
+  let rows;
+  const assignedRows = () => {
+    if (!rows) {
+      const index = job.config.columns.findIndex(column => column.id === job.config.workflow.assigneeColumn);
+      rows = masterContext_(job).rows.filter(row => email_(row[index]) === group.assignee);
     }
-    if (fromOwnerPage && !fullBody) {
-      body += job.config.workflow.submissionActor === 'assignee'
-        ? '\n\n填寫完成後，到分表的「送出」分頁勾選送出，並等待狀態更新。'
-        : '\n\n填寫完成後，請通知承辦人，由承辦人在總表確認送出。';
-    }
-    const title = (typeof BUILD_REVISION !== 'undefined' && BUILD_REVISION.fileTitle) || job.config.title;
-    const projectTitle = title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 60);
-    const subject = '[' + jobId + '] ' + projectTitle + '｜' + subjectText.trim();
-    return {subject, body: fullBody ? bodyText : body + '\n\n' + link, recipient: group.assignee};
+    return rows;
+  };
+  const values = {'收件人信箱': group.assignee, '表格名稱': title};
+  const renderedSubject = renderInvitationText_(subject, job.config, values, assignedRows).trim();
+  let linkPlaced = false;
+  const renderedBody = renderInvitationText_(body, job.config, {
+    ...values, get '分表連結'() { linkPlaced = true; return link; },
+  }, assignedRows, true).trim();
+  validateInvitationText_(renderedSubject, renderedBody);
+  const details = invitationDetails_(job, assignedRows, fromOwnerPage, !/\{\{\s*清單\s*[:：]/.test(body));
+  if (!linkPlaced) details.push(link);
+  return {
+    subject: invitationSubjectPrefix_(jobId, title) + renderedSubject,
+    body: [renderedBody, ...details].join('\n\n'),
+    recipient: group.assignee,
+  };
+}
+
+function requireInvitationPreview_(approval, message) {
+  requireThat_(approval && approval.recipient === message.recipient && approval.subject === message.subject &&
+    approval.body === message.body, '信件內容與預覽不符，請重新開啟預覽並確認寄送');
 }
 
 function masterInvitationSheetUrl_(fileId) {

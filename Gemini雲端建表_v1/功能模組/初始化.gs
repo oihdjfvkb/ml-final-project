@@ -11,8 +11,7 @@ function resumeGeneratedJob_(key, config) {
     if (progress.done) return progress;
 
     const jobId = progress.jobId;
-    const {rows, ...settings} = config;
-    const job = {owner, config: settings, status: 'building', count: plan.groups.size};
+    const job = buildJobRecord_(jobId, owner, plan);
     const deadline = Date.now() + 20000;
     if (!progress.masterId) {
       progress.masterId = findOrCreateGeneratedBook_('表格初始化 ' + jobId + ' 總表').getId();

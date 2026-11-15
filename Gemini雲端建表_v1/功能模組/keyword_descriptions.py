@@ -50,16 +50,23 @@ def describe_keywords(schema):
         'categoryColumn': '依類別分組時使用的欄位 ID。',
         'submissionActor': 'owner 為總表承辦人代送（預設）；assignee 為填寫者從分表提出整份送出，由背景程式處理。',
         'minutes': 'sync 定時回寫的間隔分鐘數。',
-        'invitation': '分表邀請通知的內容設定。',
+        'invitation': '建表前已核准的分表邀請主旨及共用內文。submit 與 sync 的逐封及批次寄送均使用此設定。承辦人在管理頁核對預覽後確認寄出。',
     }.items():
         workflow[key]['description'] = description
     invitation = workflow['invitation']['properties']
     for key, description in {
-        'subject': '邀請通知的郵件主旨。',
-        'body': '邀請通知的郵件內容。',
-        'itemColumns': '邀請內容要列出的資料欄位 ID。',
+        'subject': '邀請信主旨範本。可用 {{收件人信箱}}、{{表格名稱}}、{{欄位:欄名}}。欄名須完全符合固定資料欄的 label。',
+        'body': '邀請信內文範本。可用主旨的變數、{{分表連結}} 和 {{清單:欄名｜欄名}}。清單依各收件人的分配資料逐列顯示，欄名須符合固定資料欄的 label。',
+        'itemColumns': '信末附上的負責項目欄位 ID。信件內文含清單變數時不另附此清單。',
+        'recipientOverrides': '建表前已核准的個別邀請信。依分表收件人信箱套用，只提供要替換的主旨或內文。',
     }.items():
         invitation[key]['description'] = description
+    for key, description in {
+        'recipient': '對應分表名單中的收件人信箱，一個信箱只可有一筆個別文案。',
+        'subject': '此收件人的完整主旨。省略時沿用共用主旨。',
+        'body': '此收件人的完整內文。省略時沿用共用內文。',
+    }.items():
+        invitation['recipientOverrides']['items']['properties'][key]['description'] = description
     return schema
 
 

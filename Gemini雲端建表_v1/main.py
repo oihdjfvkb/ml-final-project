@@ -3,6 +3,7 @@
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from uuid import uuid4
 from jsonschema import Draft202012Validator
 
 from gemini import Client, GeminiError
+from invitation_review import format_invitation_review
 
 
 HERE = Path(__file__).resolve().parent
@@ -22,15 +24,15 @@ sys.path.insert(0, str(STANDARD))
 
 from cloud import GoogleAPIError, credentials, provision_project, publish
 from keyword_descriptions import describe_keywords, keyword_guide
-from keywords import KEYWORD_TABLE, SYSTEM
+from keywords import INVITATION_OVERRIDES, KEYWORD_TABLE, SYSTEM
 from pipeline import build_project, validate_project
 
 
 MODES = {
     "quick": ("建立單表", "可建立欄位、下拉選單、整數限制及統計。沒有分表、寄信或同步。"),
-    "submit": ("分發後收回", "依信箱分檔，可依類別分頁；整份分表確認送出後鎖定並回寫，不支援定時同步。"),
+    "submit": ("分發後收回", "依信箱分檔，可依類別分頁；可批次寄送分表邀請；整份分表確認送出後鎖定並回寫，不支援定時同步。"),
     "sync": ("分發並持續同步", "依信箱分檔，每個檔案內可依類別分工作表；整份分表一次確認送出，"
-             "鎖定後立即回寫。可每 5、10、15、30 分鐘單向回寫尚未送出的分表。"),
+    "鎖定後立即回寫。可批次寄送分表邀請。可每 5、10、15、30 分鐘單向回寫尚未送出的分表。"),
 }
 MODE_GUIDANCE = (
     "先指出所選模式做不到的具體功能。若其他模式能滿足這項需求，說明適合哪個模式及原因，"
@@ -43,8 +45,10 @@ SPLIT = (
     "分表必須有至少一筆使用者提供的資料，每列一個有效負責人信箱。配對鍵可以是複合鍵，"
     "不需新增一個顯示欄。分配信箱、配對鍵、類別及送出狀態不可列入可編輯欄位。"
     "必填欄須是可編輯欄位。邀請信列出的欄位也不可包含可編輯欄位。"
-    "只由分表回寫總表，建表後不支援改派名單。建表時不寄信。承辦人在總表「管理」分頁寄送邀請、"
-    "代送及啟用同步。若要求填寫者自行送出，設為 assignee：填寫者在分表勾選整份送出，"
+    "只由分表回寫總表，建表後不支援改派名單。承辦人在總表「管理」分頁可逐封寄送邀請，"
+    "或使用「寄送所有待寄邀請」，預覽建表前已確認的信件後，分別寄出並分享各自的分表。"
+    "建表時不寄信。批次寄送是管理操作，沒有額外 JSON 欄位。承辦人也能從「管理」代送及啟用同步。"
+    "若要求填寫者自行送出，設為 assignee：填寫者在分表勾選整份送出，"
     "背景程式以約一分鐘排程檢查、鎖定及回寫；承辦人仍可代送。未要求自行送出則預設 owner。"
     "定時回寫暫存與正式送出是不同動作。若要求逐筆送出、退回或第二階段鎖定，目前不支援。"
     "每個任務只有一份總表且只有一個資料分頁；依類別分頁只適用於分表。"
@@ -56,6 +60,10 @@ WORKFLOW_KNOWLEDGE = (
     "這些是理解情境的參考，只有本模式明列的功能才可承諾。"
     "若同人負責多類項目，可建議依類別分頁；同一編號跨區重複，說明用複合鍵避免回寫錯列；"
     "承辦人要追進度時，可建議統計已送出筆數；兩者同時需要時，說明定時同步與正式送出的差別。"
+    "選用分發後收回或分發並持續同步時，若有多位教授、評審或巡檢人員要同一時間收到分表，"
+    "可建議承辦人用「管理」的「寄送所有待寄邀請」，預覽各人的信件後一次確認，省去逐封開啟的操作。"
+    "若收件者要分不同時段通知，應說明可逐封確認寄送。"
+    "在單表模式遇到分表及批次邀請需求，依模式功能對照建議適合的分表模式。"
     "每項可選建議要說清楚適用條件和能省掉哪一步，且不得重複使用者已要求的功能。"
 )
 PLANNER = (
@@ -120,10 +128,61 @@ GENERATOR = (
     "average 必須用 column 指定來源。remaining 必須有 capacity；多個統計條件全部成立。"
     "依核准的統計清單逐項保留名稱、類型與名額；顯示固定總名額使用 capacity 類型，filters 為空。"
     "groupBy 應為既有欄位 ID，沒有分組就省略。送出狀態欄為系統文字欄，不設下拉選項。"
-    "分表模式請在 workflow.invitation 提供繁體中文主旨與簡短內文草稿，交由承辦人修改、預覽並確認。"
-    "草稿不放任務識別、分表連結、送出說明或收件者個資，系統會另行加入適用資訊。"
+    "分表模式請將已核准的邀請信主旨、內文和 recipientOverrides 逐字放入 workflow.invitation，保留已確認的措辭及換行。"
+    "逐封及批次邀請共用 workflow.invitation，批次寄送由承辦人發起，不新增設定鍵。"
+    "保留核准的邀請信變數原文。{{欄位:欄名}} 與 {{清單:欄名｜欄名}} 的欄名必須符合 columns 的 label 並指向固定資料欄位。"
+    "內文已含清單變數時無須另外填 invitation.itemColumns。"
+    "共用文案勿寫死個人的資料。保留個別文案中已核准的稱呼和措辭。任務識別、分表網址及送出說明由程式加入。"
     "若收到 Python 格式或功能驗證回饋，修正指定位置並重新輸出完整 JSON，保留其餘已確認需求。"
 )
+
+INVITATION_VARIABLES = (
+    "邀請信主旨與內文可用 {{收件人信箱}}、{{表格名稱}} 和 {{欄位:欄名}}。"
+    "欄名須與現有的固定資料欄位完全相同，例如 {{欄位:教授姓名}} 教授您好。"
+    "只代入該收件人的分配資料，多個不同值以「、」分隔；同一收件人沒有可用值時先請使用者補充。"
+    "內文還可用 {{分表連結}} 指定連結位置，未指定會加在信末。"
+    "要在內文依資料列列出多筆分配項目，使用 {{清單:欄名｜欄名}}，例如 {{清單:案件編號｜設備名稱｜申請金額}}。"
+    "欄名順序由使用者指定，程式會把同一筆資料放在一起。沒有要求時無須加清單。"
+)
+
+INVITATION_EDITING = (
+    "使用者可以直接用自然語言改寫信件、指定稱呼或調整語氣，不須輸入範本語法。"
+    "改全體文案時更新共用信；只修改一位或幾位收件人時，在 recipientOverrides 記錄已指定的收件人信箱和修改後的完整 subject 或 body。"
+    "只改主旨便省略 body，只改內文便省略 subject，省略的部分由共用文案提供。保留先前已指定且未要求更動的個別文案。"
+    "只能選用使用者已提供的分表收件人。姓名無法唯一對到信箱時，保留草稿並在 questions 問清楚；不要猜測。"
+    "只有同一份文案要自動取用各人的資料時才選用變數。直接指定單封文案時以自然文字為主，可搭配變數。"
+)
+
+INVITATION_PLANNING = (
+    "分表模式須在 invitation 提供共用邀請信主旨及內文。先依當前任務擬一封簡短的繁體中文預設信，"
+    "即使使用者尚未指定信件內容，也要主動提供主旨及內文，讓使用者決定要不要修改。"
+    "若使用者指定文案，照其原文；若只修改某一部分，保留其他句子。"
+    "送出說明及已要求列出的負責項目由程式加入。沒有個人化需求就沿用共用文案。"
+    + INVITATION_EDITING + INVITATION_VARIABLES +
+    "使用者明確要求帶入各自的信箱、教授姓名等資料時，使用對應變數，勿寫死個資、捏造姓名或改成「Gmail 專用」。"
+    "若不確定使用者要加入固定字樣還是帶入資料，先在 questions 釐清。"
+    "建表後的管理頁會預覽及確認寄送，修改主旨或內文請在建表前提出。"
+    "程式會請使用者回覆「確認信件」核准目前文案，無須在 questions 重複詢問。"
+)
+
+
+def planning_schema_for_mode(mode):
+    if mode == "quick":
+        return PLANNING_SCHEMA
+    return {
+        **PLANNING_SCHEMA,
+        "properties": {**PLANNING_SCHEMA["properties"], "invitation": {
+            "type": "object",
+            "properties": {
+                "subject": {"type": "string", "minLength": 1, "maxLength": 120},
+                "body": {"type": "string", "minLength": 1, "maxLength": 3500},
+                "recipientOverrides": INVITATION_OVERRIDES,
+            },
+            "required": ["subject", "body"],
+            "additionalProperties": False,
+        }},
+        "required": [*PLANNING_SCHEMA["required"], "invitation"],
+    }
 
 
 def schema_for_mode(mode):
@@ -158,7 +217,14 @@ def statistics_signature(statistics):
     return result
 
 
-def validate_config(config, mode, approved_statistics=None):
+def validate_config(config, mode, approved_statistics=None, approved_invitation=None):
+    if approved_invitation is not None and isinstance(config, dict):
+        workflow = config.get("workflow")
+        if isinstance(workflow, dict):
+            invitation = workflow.setdefault("invitation", {})
+            if isinstance(invitation, dict):
+                invitation.pop("recipientOverrides", None)
+                invitation.update(approved_invitation)
     validate_project(config)
     if config["mode"] != mode:
         raise ValueError(f"$.mode 必須是使用者選擇的 {mode}")
@@ -216,22 +282,53 @@ def validated_response(client, stage, prompt, messages, schema, validate, state,
                 raise ValueError(f"設定三次未通過檢查，具體錯誤已存入任務紀錄。\n{error}") from error
 
 
-def checked_plan(plan):
-    error = next(Draft202012Validator(PLANNING_SCHEMA).iter_errors(plan), None)
+def checked_invitation_copy(draft, path):
+    for field, limit in (("subject", 120), ("body", 3500)):
+        if field not in draft:
+            continue
+        value = draft[field].strip()
+        if not value:
+            raise ValueError(f"{path}.{field} 不可空白")
+        if field == "subject" and any(ord(char) < 32 or ord(char) == 127 for char in value):
+            raise ValueError(f"{path}.subject 不可換行或包含控制字元")
+        if len(value.encode("utf-16-le", errors="surrogatepass")) > 2 * limit:
+            raise ValueError(f"{path}.{field} 過長，請縮短信件")
+        draft[field] = value
+
+
+def checked_plan(plan, schema=PLANNING_SCHEMA):
+    error = next(Draft202012Validator(schema).iter_errors(plan), None)
     if error:
         raise ValueError(f"{error.json_path}：{error.message}")
     if not plan["plan"].strip():
         raise ValueError("$.plan 必須說明目前規劃")
     statistics_signature(plan["statistics"])
+    invitation = plan.get("invitation")
+    if invitation is not None:
+        checked_invitation_copy(invitation, "$.invitation")
+        recipients = set()
+        for index, override in enumerate(invitation.get("recipientOverrides", [])):
+            path = f"$.invitation.recipientOverrides[{index}]"
+            recipient = override["recipient"].strip().lower()
+            if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", recipient) or recipient in recipients:
+                raise ValueError(f"{path}.recipient 須為有效且不重複的分表收件人信箱")
+            override["recipient"] = recipient
+            recipients.add(recipient)
+            checked_invitation_copy(override, path)
+        if not invitation.get("recipientOverrides"):
+            invitation.pop("recipientOverrides", None)
 
 
-def planning_prompt(draft, gui):
+def planning_prompt(draft, gui, *, invitation_confirmed=False):
+    if draft.get("invitation") and not invitation_confirmed:
+        hint = "請先核對共用與個別邀請信。接受這版文案後，請回覆「確認信件」。"
+        return hint + ("輸入後按「送出回覆或提問」。" if gui else "也可輸入「暫停」稍後接續。")
     if gui:
         if draft["questions"]:
             return "請回答上面的問題，再按「送出回覆或提問」。"
         if draft["unsupported"]:
             return "可以繼續提問或調整方案；準備好後，點「確認方案並開始建表」核對限制。"
-        return "可以繼續提問或調整方案；準備好後，點「確認方案並開始建表」。"
+        return "同意目前方案後，點「確認方案並開始建表」。"
     if draft["questions"]:
         return "請回答上面的問題，或輸入「暫停」稍後接續。"
     confirm = "若同意方案及所列限制，請輸入「確認」" if draft["unsupported"] else "若同意方案，請輸入「確認」"
@@ -239,18 +336,33 @@ def planning_prompt(draft, gui):
 
 
 def plan_interactively(client, state, save, capability, *, resuming=False, gui=False):
+    split = state["mode"] != "quick"
+    schema = planning_schema_for_mode(state["mode"])
+    prompt = "\n".join((PLANNER, capability, MODE_GUIDANCE, SPLIT, WORKFLOW_KNOWLEDGE))
+    if split:
+        prompt += "\n" + INVITATION_PLANNING
+        if "approvedPlan" in state and (
+            not state.get("confirmedInvitation") or state["confirmedInvitation"] != state.get("approvedInvitation")
+        ):
+            state.pop("approvedPlan")
     shown_turn = None
     while "approvedPlan" not in state:
-        if state.get("planTurn") != len(state["userTurns"]) or "statistics" not in (state.get("draft") or {}):
+        cached_draft = state.get("draft") or {}
+        if (state.get("planTurn") != len(state["userTurns"]) or "statistics" not in cached_draft
+                or (split and "invitation" not in cached_draft)):
             messages = [("user", json.dumps({
                 "mode": state["mode"], "使用者原話（依時間順序）": state["userTurns"],
                 "上次方案（保留未變更設定，避免重複建議）": state.get("draft") or (
                     (state.get("priorPlanHistory") or [state.get("priorApprovedPlan")])[-1]),
+                **({"原版建表後對話（供理解此次修改）": state["priorPostBuildChat"]}
+                   if state.get("priorPostBuildChat") else {}),
             }, ensure_ascii=False))]
             state["draft"] = validated_response(
-                client, "planning", "\n".join((PLANNER, capability, MODE_GUIDANCE, SPLIT, WORKFLOW_KNOWLEDGE)), messages,
-                PLANNING_SCHEMA, checked_plan, state, save,
+                client, "planning", prompt, messages, schema,
+                lambda value: checked_plan(value, schema), state, save,
             )
+            if state["draft"].get("invitation") != state.get("confirmedInvitation"):
+                state.pop("confirmedInvitation", None)
             state["planTurn"] = len(state["userTurns"])
             state.setdefault("planHistory", []).append(state["draft"])
             save()
@@ -261,18 +373,30 @@ def plan_interactively(client, state, save, capability, *, resuming=False, gui=F
                         (state.get("priorPlanHistory") or [None])[-1])
             print_plan(draft, previous if shown_turn is not None or (
                 state.get("revisionOf") and len(history) == 1 and not resuming
-            ) else None)
+            ) else None, show_invitation=shown_turn is None)
             shown_turn = state["planTurn"]
-        answer = input("\n" + planning_prompt(draft, gui) + "\n> ").strip()
+        invitation = draft.get("invitation")
+        invitation_confirmed = bool(invitation) and invitation == state.get("confirmedInvitation")
+        answer = input("\n" + planning_prompt(draft, gui, invitation_confirmed=invitation_confirmed) + "\n> ").strip()
         if answer == "暫停":
             return False
+        if answer == "確認信件" and split:
+            state["confirmedInvitation"] = dict(invitation)
+            save()
+            print("已確認這版邀請信。")
+            continue
         if answer == "確認":
+            if split and not invitation_confirmed:
+                print("請先回覆「確認信件」，再確認建表。")
+                continue
             if draft["questions"]:
                 print("請先回答尚未確認的問題，再確認方案。")
                 continue
             state["approvedPlan"] = draft["plan"]
             state["approvedStatistics"] = draft["statistics"]
             state["acceptedUnsupported"] = list(draft["unsupported"])
+            if split:
+                state["approvedInvitation"] = dict(draft["invitation"])
             save()
         elif answer:
             state["userTurns"].append(answer)
@@ -280,7 +404,7 @@ def plan_interactively(client, state, save, capability, *, resuming=False, gui=F
     return True
 
 
-def print_plan(draft, previous):
+def print_plan(draft, previous, *, show_invitation=False):
     if draft.get("answer", "").strip():
         print("\n提問回復\n" + draft["answer"].strip())
     if previous is None:
@@ -289,6 +413,10 @@ def print_plan(draft, previous):
         print("\n方案更新\n" + draft["changes"].strip())
     elif draft["plan"] != previous.get("plan") and "changes" not in draft:
         print("\n目前規劃\n" + draft["plan"])
+    invitation = draft.get("invitation")
+    if invitation is not None and (show_invitation or invitation != (previous or {}).get("invitation")):
+        print("\n建表前核對邀請信\n" + format_invitation_review(invitation))
+        print("\n可以直接描述要修改的文案和適用對象，或回覆「確認信件」。")
     for field, label in (("unsupported", "目前無法支援"), ("suggestions", "可選改善（預設不套用）"),
                          ("questions", "想請你確認的問題")):
         old = {" ".join(item.split()) for item in (previous or {}).get(field, [])}
@@ -329,8 +457,8 @@ def run(args):
             if source_directory.parent != OUTPUTS.resolve():
                 raise ValueError("--revise 必須指向這個程式 outputs 內的既有任務資料夾")
             source = parse_json((source_directory / "session.json").read_text(encoding="utf-8"))
-            if not source.get("approvedPlan") or not source.get("config") or not source.get("artifact"):
-                raise ValueError("請選擇已確認方案並產生 Apps Script 的任務")
+            if not source.get("approvedPlan"):
+                raise ValueError("請選擇已確認方案的任務")
             if args.mode and args.mode != source["mode"]:
                 raise ValueError("另建修訂版須保留原任務模式")
         prompt = "請描述你想修改的地方" if source else "請描述要建立的 Google 試算表"
@@ -359,6 +487,9 @@ def run(args):
                          priorPlanHistory=[*source.get("priorPlanHistory", []), *source.get("planHistory", [])])
             if not source.get("planHistory") and source.get("draft"):
                 state["priorPlanHistory"].append(source["draft"])
+            history = source.get("priorPostBuildChat", []) + read_post_build_chat(source_directory)
+            if history:
+                state["priorPostBuildChat"] = history[-12:]
             source_cloud = source.get("cloud") or {}
             if (args.offer_cleanup and source_cloud.get("browserInit") and source_cloud.get("revisionCleanup")
                     and source_cloud.get("webAppUrl")):
@@ -382,6 +513,12 @@ def completed_receipt(directory, state):
     return receipt.get("runId") == state["runId"] and receipt.get("done") is True
 
 
+def read_post_build_chat(directory):
+    history_path = directory / "post-build-chat.jsonl"
+    return [parse_json(line) for line in history_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()] if history_path.is_file() else []
+
+
 def post_build_chat(directory, state, args):
     if not state.get("config") or not completed_receipt(directory, state):
         raise ValueError("此任務尚未完成建表")
@@ -389,30 +526,34 @@ def post_build_chat(directory, state, args):
     if not question:
         raise ValueError("請輸入要送出的內容")
     history_path = directory / "post-build-chat.jsonl"
-    history = [parse_json(line) for line in history_path.read_text(encoding="utf-8").splitlines()
-               if line.strip()] if history_path.is_file() else []
+    history = read_post_build_chat(directory)
     config = {key: value for key, value in state["config"].items() if key != "rows"}
-    schema = {"type": "object", "properties": {"answer": {"type": "string", "minLength": 1}},
-              "required": ["answer"], "additionalProperties": False}
+    schema = {"type": "object", "properties": {
+        "answer": {"type": "string", "minLength": 1}, "revisionRequested": {"type": "boolean"},
+    }, "required": ["answer", "revisionRequested"], "additionalProperties": False}
     prompt = ("你是這份已建試算表的使用助手。用繁體中文直接回答，不重述未變動的設定。"
               "只依已核准方案和設定說明操作，不聲稱讀取過即時試算表或已執行任何修改。"
-              "若使用者要求在同一模式改表，可先提出可行做法，並說明要套用時請按「重新修改」另建新版。"
+              "使用者明確要求修改且可以用現在的模式規劃時，revisionRequested 填 true，簡要回應要調整的地方。"
+              "使用方法、詢問可行性、需求不明或無法實作時填 false，直接回答或先釐清。"
+              "即使判定要改表，也要等使用者在入口同意另建新版。"
               "離題時簡短回到表格主題。\n"
               f"目前模式：{MODES[state['mode']][0]}。\n{MODE_GUIDANCE}\n{SPLIT}")
+    if state["mode"] != "quick":
+        prompt += "\n" + INVITATION_EDITING + INVITATION_VARIABLES
     request = json.dumps({"已核准方案": state.get("approvedPlan", ""),
                           "建表設定": config, "最近的建表後對話": history[-12:],
                           "使用者最新訊息": question}, ensure_ascii=False)
 
     def validate(value):
         if not Draft202012Validator(schema).is_valid(value) or not value["answer"].strip():
-            raise ValueError("請提供有效的 answer 文字")
+            raise ValueError("請提供有效的 answer 文字與 revisionRequested 布林值")
 
     client = Client(read_key(args), directory / "calls")
-    answer = validated_response(client, "post-build-chat", prompt, [("user", request)],
-                                schema, validate, {}, lambda: None)["answer"].strip()
+    result = validated_response(client, "post-build-chat", prompt, [("user", request)],
+                                schema, validate, {}, lambda: None)
     with history_path.open("a", encoding="utf-8") as history_file:
-        history_file.write(json.dumps({"user": question, "answer": answer}, ensure_ascii=False) + "\n")
-    print("\n提問回復\n" + answer, flush=True)
+        history_file.write(json.dumps({"user": question, **result}, ensure_ascii=False) + "\n")
+    print("\n提問回復\n" + result["answer"].strip(), flush=True)
 
 
 def run_session(directory, args):
@@ -440,13 +581,24 @@ def run_session(directory, args):
             "mode": mode, "使用者原話": state["userTurns"], "已確認方案": state["approvedPlan"],
             "使用者已接受不實作的限制": state.get("acceptedUnsupported", []),
             **({"核准的統計清單": state["approvedStatistics"]} if "approvedStatistics" in state else {}),
+            **({"已核准的邀請信": state["approvedInvitation"]} if "approvedInvitation" in state else {}),
             **({"原核准方案（僅供比對）": state["priorApprovedPlan"]} if "priorApprovedPlan" in state else {}),
         }, ensure_ascii=False))]
         state["config"] = validated_response(
             client, "config", prompt, messages, schema,
-            lambda value: validate_config(value, mode, state.get("approvedStatistics")), state, save,
+            lambda value: validate_config(
+                value, mode, state.get("approvedStatistics"), state.get("approvedInvitation")
+            ), state, save,
         )
         save()
+    cloud_action = args.deploy_web or args.create_script_project or args.deploy
+    if mode != "quick" and ("artifact" not in state or cloud_action):
+        approved = state.get("approvedInvitation")
+        configured = state["config"]["workflow"].get("invitation", {})
+        if (not approved or approved != state.get("confirmedInvitation")
+                or configured.get("recipientOverrides", []) != approved.get("recipientOverrides", [])
+                or any(configured.get(key) != value for key, value in approved.items())):
+            raise ValueError("信件內容尚未確認。請輸入要調整或核對信件的需求，按「送出回覆或提問」接續原方案。")
     if "artifact" not in state:
         artifact = build_project(state["config"], output_root=directory)
         state["artifact"] = artifact.name

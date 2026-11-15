@@ -24,6 +24,53 @@ function emailLooksValid_(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 
+function invitationColumnIndex_(config, label) {
+  const index = config.columns.findIndex(column => column.label === label);
+  requireThat_(index !== -1, '邀請信指定的欄位不存在：' + label);
+  const {id} = config.columns[index];
+  const {editColumns, statusColumn} = config.workflow;
+  requireThat_(!editColumns.includes(id) && id !== statusColumn, '邀請信只能帶入分表中的固定資料欄位：' + label);
+  return index;
+}
+
+function renderInvitationText_(text, config, values, assignedRows, allowList = false) {
+  return text.replace(/\{\{([^{}\r\n]*)\}\}|\{\{/g, (token, key) => {
+    requireThat_(key !== undefined, '邀請信變數須以 {{ 和 }} 包住');
+    key = key.trim();
+    if (Object.prototype.hasOwnProperty.call(values, key)) return values[key];
+    const field = /^(欄位|清單)\s*[:：]\s*(.+)$/.exec(key);
+    requireThat_(field && (field[1] === '欄位' || allowList), '此處不支援邀請信變數 ' + token);
+    const [, kind, label] = field;
+    if (kind === '清單') {
+      const labels = label.split('｜').map(name => name.trim());
+      requireThat_(labels.every(Boolean), '請填入清單欄名，並用「｜」分隔');
+      const indices = labels.map(name => invitationColumnIndex_(config, name));
+      const rows = assignedRows();
+      requireThat_(rows.length > 0, '此帳號目前沒有分配項目');
+      return rows.map(row => '• ' + indices.map(index =>
+        String(row[index] ?? '').trim().replace(/[\r\n]+/g, ' ') || '—').join('｜')).join('\n');
+    }
+    const index = invitationColumnIndex_(config, label);
+    const entries = new Set(assignedRows().map(row => String(row[index] ?? '').trim()).filter(Boolean));
+    requireThat_(entries.size > 0, '收件者的分配資料中沒有可帶入的值：' + label);
+    return [...entries].join('、');
+  });
+}
+
+function validateInvitationText_(subject, body) {
+  requireThat_(subject.trim() && !/[\x00-\x1f\x7f]/.test(subject) && subject.length <= 120,
+    '邀請信主旨限 120 字且不可換行，請核對代入後的主旨');
+  requireThat_(body.trim() && body.length <= 3500,
+    '邀請信內文須有內容且限 3500 字，請核對代入後的內文');
+}
+
+function invitationCopy_(shared, override) {
+  return {
+    subject: override?.subject ?? shared.subject,
+    body: override?.body ?? shared.body,
+  };
+}
+
 function scalar_(value) {
   return value === null || typeof value === 'string' || typeof value === 'boolean' ||
     (typeof value === 'number' && Number.isFinite(value));
@@ -134,7 +181,7 @@ function validateConfig_(config) {
     if (config.mode === 'sync') requireThat_([5, 10, 15, 30].includes(flow.minutes), '同步間隔只能為 5、10、15 或 30 分鐘');
     else requireThat_(flow.minutes === undefined, '多表送出不使用排程');
     if (flow.invitation !== undefined) {
-      fieldsOnly_(flow.invitation, ['subject', 'body', 'itemColumns'], '邀請信');
+      fieldsOnly_(flow.invitation, ['subject', 'body', 'itemColumns', 'recipientOverrides'], '邀請信');
       requireThat_(typeof flow.invitation.subject === 'string' && flow.invitation.subject.trim() &&
         typeof flow.invitation.body === 'string', '邀請信須有主旨與內文');
       if (flow.invitation.itemColumns !== undefined) {
@@ -156,6 +203,31 @@ function validateConfig_(config) {
       groups.get(assignee).push(row);
     }
     requireThat_(groups.size <= 12, '原型最多支援 12 個分表');
+    if (flow.invitation) {
+      const overrides = new Map();
+      if (flow.invitation.recipientOverrides !== undefined) {
+        requireThat_(Array.isArray(flow.invitation.recipientOverrides), '個別邀請信須為清單');
+        for (const override of flow.invitation.recipientOverrides) {
+          fieldsOnly_(override, ['recipient', 'subject', 'body'], '個別邀請信');
+          const recipient = email_(override.recipient);
+          requireThat_(groups.has(recipient) && !overrides.has(recipient), '個別邀請信的收件人不在分表名單中或出現重複');
+          requireThat_((override.subject !== undefined || override.body !== undefined) &&
+            (override.subject === undefined || typeof override.subject === 'string') &&
+            (override.body === undefined || typeof override.body === 'string'), '個別邀請信須指定主旨或內文');
+          overrides.set(recipient, override);
+        }
+      }
+      for (const [assignee, assignedRows] of groups) {
+        const copy = invitationCopy_(flow.invitation, overrides.get(assignee));
+        validateInvitationText_(copy.subject.trim(), copy.body.trim());
+        const values = {'收件人信箱': assignee, '表格名稱': config.title};
+        const subject = renderInvitationText_(copy.subject, config, values, () => assignedRows);
+        const body = renderInvitationText_(copy.body, config, {
+          ...values, '分表連結': 'https://docs.google.com/spreadsheets/d/preview/edit',
+        }, () => assignedRows, true);
+        validateInvitationText_(subject.trim(), body.trim());
+      }
+    }
   }
   return {config, rows, byId, groups};
 }

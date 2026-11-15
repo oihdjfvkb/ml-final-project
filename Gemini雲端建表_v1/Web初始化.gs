@@ -16,7 +16,7 @@ function doGet(event) {
     <section id="completed" hidden>
       <p>請先不要關閉此頁和本機視窗。開啟總表，確認欄位、分表及操作是否符合需求。</p>
       <button id="revise">重新修改</button>
-      <p id="revisionHint" hidden>回到本機建表視窗，輸入還想調整的內容，再點「重新修改」繼續原本的討論。</p>
+      <p id="revisionHint" hidden>回到本機建表視窗，輸入要調整的內容，再點「送出回覆或提問」規劃新版。</p>
       <h2>使用說明</h2>
       <pre id="guideText" style="white-space:pre-wrap"></pre>
       <p>我也在你的 Google Drive 放了一份文字檔：</p>
@@ -154,8 +154,15 @@ function buildUsageGuide_(result) {
   const guideName = title + '_使用說明.txt';
   const instructions = [title + ' 使用說明', '總表：' + result.masterUrl, '請先核對資料和欄位是否符合需求。'];
   if (result.count) {
-    instructions.push('承辦人：到總表「管理」分頁確認寄送邀請。填寫者開啟自己的分表後填寫開放的欄位。');
-    instructions.push('在編輯欄核對或修改主旨及完整內文後，點「已預覽或修改直接送出」即可寄信並分享分表。寄出後，本檔會補列收件者、實際主旨及完整信件內容。');
+    instructions.push([
+      '承辦人批次寄送邀請',
+      '1. 用建表帳號開啟總表，在「管理」分頁的「全部填寫者」列點「寄送所有待寄邀請」。',
+      '2. 核對建表前已確認的主旨、內文及各封信的收件者。預覽包含各人的分表連結、送出說明，以及已設定要列出的負責項目。',
+      '3. 確認名單和內容後，按「確認並寄出 N 封邀請」。系統會逐人分享分表並寄出。請保留頁面直到顯示各封結果。',
+      '4. 若顯示「未寄出」，先核對分表分享和寄信設定，再從總表重新開啟批次寄送頁。若顯示「寄送狀態待核對」，先查寄件紀錄。重新開啟時，已寄出和狀態待核對的邀請會略過。'
+    ].join('\n'));
+    instructions.push('要單獨寄送某封信，請在總表「管理」找到該人，點「寄送邀請」，核對後按「確認並寄出」。如需修改文案，回到建表助手直接描述要改的文案及適用對象，再按「送出回覆或提問」規劃新版。本使用說明會記錄收件者、實際主旨、內文及寄送結果。');
+    instructions.push('填寫者請用收到邀請的 Google 帳號開啟信中的分表，填寫開放的欄位。');
     instructions.push(job.config.workflow.submissionActor === 'assignee'
       ? '填寫者：到分表「送出」分頁勾選，等狀態顯示已回寫並鎖定。承辦人也可代送。'
       : '填寫者完成後通知承辦人。承辦人到總表「管理」點「送出並回寫」，確認後鎖定分表。');
@@ -387,7 +394,7 @@ function processAssigneeGroup_(jobId, job, index) {
 function writeMasterActions_(jobId) {
   const job = readyJob_(jobId);
   requireThat_(job.owner === admin_(false), '此任務不屬於目前帳號');
-  const doneKey = 'prototype:master-actions:' + jobId;
+  const doneKey = 'prototype:master-actions:batch-invitations:' + jobId;
   if (properties_().getProperty(doneKey)) return;
   const url = ScriptApp.getService().getUrl();
   requireThat_(url && url.endsWith('/exec'), '找不到已部署的管理入口');
@@ -399,6 +406,7 @@ function writeMasterActions_(jobId) {
       ['送出並回寫', base + 'submit&group=' + index]]);
   }
   if (job.config.mode === 'sync') rows.push(['排程', ['啟用定時同步', base + 'schedule'], '']);
+  rows.push(['全部填寫者', ['寄送所有待寄邀請', base + 'inviteAll'], '']);
   const master = SpreadsheetApp.openById(job.masterId);
   const sheet = master.getSheetByName('管理') || master.insertSheet('管理');
   if (rows.length > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), rows.length - sheet.getMaxRows());
@@ -422,6 +430,7 @@ function masterActionContext_(action, jobId, index) {
   const owner = admin_(false);
   const job = readyJob_(jobId);
   requireThat_(job.owner === owner && job.config.mode !== 'quick', '此任務無法執行管理動作');
+  if (action === 'inviteAll') return {job};
   if (action === 'schedule') {
     requireThat_(job.config.mode === 'sync', '只有持續同步模式可啟用排程');
     return {job};
@@ -432,30 +441,131 @@ function masterActionContext_(action, jobId, index) {
   return {job, key, group: loadJson_(key)};
 }
 
+function batchInvitationPage_(jobId) {
+  const {job} = masterActionContext_('inviteAll', jobId);
+  const messages = [];
+  const excluded = [];
+  for (let index = 0; index < job.count; index++) {
+    const group = loadJson_(groupKey_(jobId, index));
+    if (group.delivery !== 'none') {
+      const reason = group.delivery === 'sent' ? '已寄出' : '寄送狀態待核對';
+      excluded.push(group.assignee + '　' + reason);
+      continue;
+    }
+    const preview = invitationMessage_(jobId, job, group, true, masterInvitationSheetUrl_(group.fileId));
+    messages.push({index, ...preview});
+  }
+  const payload = JSON.stringify({jobId, messages, excluded}).replace(/</g, '\\u003c');
+  return HtmlService.createHtmlOutput(`
+    <meta charset="utf-8">
+    <h1>寄送所有待寄邀請</h1>
+    <p>點選收件人信箱，展開並核對該封信的主旨、內文和分表連結。</p>
+    <section id="messages"></section>
+    <ul id="excluded"></ul>
+    <button id="send">確認並寄出</button>
+    <p id="status" role="status"></p>
+    <ul id="results"></ul>
+    <script>
+      const request = ${payload};
+      const send = document.getElementById('send');
+      const status = document.getElementById('status');
+      const messages = document.getElementById('messages');
+      function appendText(parent, tag, text) {
+        const element = document.createElement(tag);
+        element.textContent = text;
+        parent.append(element);
+        return element;
+      }
+      for (const message of request.messages) {
+        const details = document.createElement('details');
+        appendText(details, 'summary', message.recipient);
+        appendText(details, 'p', message.subject);
+        const bodyPreview = appendText(details, 'p', message.body);
+        bodyPreview.style.whiteSpace = 'pre-wrap';
+        bodyPreview.style.overflowWrap = 'anywhere';
+        messages.append(details);
+      }
+      for (const reason of request.excluded) appendText(document.getElementById('excluded'), 'li', reason);
+      send.hidden = request.messages.length === 0;
+      send.textContent = '確認並寄出 ' + request.messages.length + ' 封邀請';
+      if (send.hidden) status.textContent = '目前沒有待寄的邀請。';
+      send.onclick = () => {
+        if (send.disabled || send.hidden) return;
+        send.disabled = true;
+        status.textContent = '正在寄信並分享分表，請保留此頁。';
+        google.script.run.withSuccessHandler(results => {
+          status.textContent = '已處理 ' + results.length + ' 封邀請。請查看各封結果。';
+          for (const result of results) {
+            appendText(document.getElementById('results'), 'li', result.recipient + '　' + result.status);
+          }
+        }).withFailureHandler(error => {
+          status.textContent = error.message + '。請從總表重新開啟批次寄送頁，核對各封狀態。';
+        }).sendAllInvitations(request.jobId, request.messages);
+      };
+    </script>`);
+}
+
+function sendAllInvitations(jobId, approvals) {
+  const {job} = masterActionContext_('inviteAll', jobId);
+  requireThat_(Array.isArray(approvals) && approvals.length > 0 && approvals.length <= job.count,
+    '請先預覽待寄邀請');
+  const indices = new Set();
+  const items = approvals.map(approval => {
+    requireThat_(approval && Number.isInteger(approval.index) && approval.index >= 0 &&
+      approval.index < job.count && !indices.has(approval.index),
+      '收件名單有誤，請重新開啟預覽');
+    indices.add(approval.index);
+    const key = groupKey_(jobId, approval.index);
+    const group = loadJson_(key);
+    if (group.delivery === 'none') {
+      const message = invitationMessage_(jobId, job, group, true, masterInvitationSheetUrl_(group.fileId));
+      requireInvitationPreview_(approval, message);
+    }
+    return {approval, key, group};
+  });
+  const count = items.filter(({group}) => group.delivery === 'none').length;
+  if (count) requireThat_(MailApp.getRemainingDailyQuota() >= count, '今日剩餘寄信額度不足以處理這批邀請');
+  return items.map(({approval, key, group}) => {
+    let status;
+    if (group.delivery !== 'none') {
+      status = group.delivery === 'sent' ? '已寄出，略過' : '寄送狀態待核對，略過';
+    } else {
+      try {
+        const result = sendInvitation_(jobId, approval.index, true, approval);
+        status = result.guideUpdated === false ? '已寄出，使用說明更新失敗' : '已寄出';
+      } catch (error) {
+        console.error(error);
+        const delivery = loadJson_(key).delivery;
+        status = delivery === 'sent' ? '已寄出' : delivery === 'pending' ? '寄送狀態待核對' : '未寄出，請核對分表分享或寄信設定';
+      }
+    }
+    return {recipient: group.assignee, status};
+  });
+}
+
 function masterActionPage_(params) {
   try {
+    if (params.action === 'inviteAll') return batchInvitationPage_(params.job);
     const index = /^\d+$/.test(params.group || '') ? Number(params.group) : null;
     const {job, group} = masterActionContext_(params.action, params.job, index);
     const labels = {invite: '寄送邀請並分享分表', submit: '鎖定分表並回寫總表', schedule: '啟用定時同步'};
-    let draft = null;
+    let preview = null;
     const alreadyPrepared = params.action === 'invite' && group.delivery !== 'none';
     if (params.action === 'invite' && !alreadyPrepared) {
-      const template = invitationDraft_(job);
-      const message = invitationMessage_(params.job, job, group, true, null, masterInvitationSheetUrl_(group.fileId));
-      draft = {subject: template.subject, body: message.body};
+      preview = invitationMessage_(params.job, job, group, true, masterInvitationSheetUrl_(group.fileId));
     }
     const payload = JSON.stringify({
       action: params.action, job: params.job, index,
-      draft, alreadyPrepared,
+      preview, alreadyPrepared,
       label: labels[params.action] + (group ? '：' + group.assignee : '')
     }).replace(/</g, '\\u003c');
     return HtmlService.createHtmlOutput(`
       <meta charset="utf-8">
       <h1 id="title"></h1>
-      <section id="editor" hidden>
-        <p>內文已包含這位收件者的負責項目（如有）、送出說明及分表連結。可直接編輯，請將分表連結保留在獨立一行。</p>
-        <p><label>主旨 <input id="subject" maxlength="120" size="60"></label></p>
-        <p><label>內文<br><textarea id="body" maxlength="30000" rows="14" cols="65" style="max-width:100%"></textarea></label></p>
+      <section id="preview" hidden>
+        <p>請核對建表前確認的信件及此收件者的分表連結。</p>
+        <p id="subject"></p>
+        <p id="body" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
       </section>
       <button id="action">確認執行</button>
       <p id="status" role="status">確認後才會執行。</p>
@@ -472,21 +582,16 @@ function masterActionPage_(params) {
           button.hidden = true;
           status.textContent = '此邀請已處理或寄送狀態待查，請核對雲端使用說明及寄件紀錄。';
         }
-        const subject = document.getElementById('subject');
-        const body = document.getElementById('body');
-        if (request.draft) {
-          document.getElementById('editor').hidden = false;
-          subject.value = request.draft.subject;
-          body.value = request.draft.body;
-          button.textContent = '已預覽或修改直接送出';
+        if (request.preview) {
+          document.getElementById('preview').hidden = false;
+          document.getElementById('subject').textContent = request.preview.subject;
+          document.getElementById('body').textContent = request.preview.body;
+          button.textContent = '確認並寄出';
           status.textContent = '送出時會寄信並分享分表。';
         }
         button.onclick = () => {
           if (button.disabled || request.alreadyPrepared) return;
-          const approval = request.draft ? {subject: subject.value, body: body.value, fullBody: true} : null;
           button.disabled = true;
-          const editor = document.getElementById('editor');
-          for (const control of editor.querySelectorAll('input, textarea, button')) control.disabled = true;
           status.textContent = request.label + '，處理中…';
           const start = Date.now();
           progress.hidden = waiting.hidden = false;
@@ -505,9 +610,8 @@ function masterActionPage_(params) {
           }).withFailureHandler(error => {
             finish();
             status.textContent = error.message;
-            for (const control of editor.querySelectorAll('input, textarea, button')) control.disabled = false;
             button.disabled = false;
-          }).manageFromMaster(request.action, request.job, request.index, approval);
+          }).manageFromMaster(request.action, request.job, request.index, request.preview);
         };
       </script>`);
   } catch (error) {
@@ -517,6 +621,7 @@ function masterActionPage_(params) {
 }
 
 function manageFromMaster(action, jobId, index, approval) {
+  requireThat_(action !== 'inviteAll', '請從批次寄送頁確認待寄邀請');
   masterActionContext_(action, jobId, index);
   if (action === 'invite') {
     const result = sendInvitation_(jobId, index, true, approval);

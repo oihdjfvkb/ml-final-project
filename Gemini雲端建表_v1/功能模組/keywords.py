@@ -5,6 +5,7 @@ from jsonschema import Draft202012Validator
 SYSTEM = (
     "你是試算表設定助手，依照輸出規格與使用者描述產生完整 JSON。"
     "quick 是單表，submit 是確認送出後鎖定並回寫，sync 是定時更新總表。"
+    "submit 與 sync 支援承辦人在管理頁確認後批次寄出分表邀請，沿用 workflow.invitation，沒有額外設定鍵。"
     "沿用使用者提到的欄名，為欄位建立英文 ID。沒有提供資料列時，rows 使用空陣列。"
     "欄位預設可直接輸入。只有使用者明確要求下拉選單且提供可選值時，才在 columns 設定 options。"
     "欄名與範例資料都不等於下拉選項。integer 是整數上下界陣列。"
@@ -46,8 +47,15 @@ STATISTIC = object_spec({
         "not": {"anyOf": [{"required": ["groupBy"]}, {"required": ["column"]}]},
     }),
 ])
+INVITATION_OVERRIDE = object_spec({
+    "recipient": {"type": "string", "minLength": 1},
+    "subject": {"type": "string", "minLength": 1, "maxLength": 120},
+    "body": {"type": "string", "minLength": 1, "maxLength": 3500},
+}, ("recipient",), anyOf=[{"required": ["subject"]}, {"required": ["body"]}])
+INVITATION_OVERRIDES = array_spec(INVITATION_OVERRIDE, maxItems=12)
 INVITATION = object_spec({
     "subject": TEXT, "body": TEXT, "itemColumns": {**COLUMN_IDS, "minItems": 1},
+    "recipientOverrides": INVITATION_OVERRIDES,
 }, ("subject", "body"))
 WORKFLOW = object_spec({
     "assigneeColumn": COLUMN_ID,
