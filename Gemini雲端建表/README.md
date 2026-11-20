@@ -4,8 +4,47 @@
 
 | 入口 | 適用情境 |
 | --- | --- |
-| [網頁版](#網頁版試用) | 用電腦或手機連線，以 Google 帳號登入並接續自己的任務。 |
+| [網頁版](#網頁版試用) | 用電腦或手機連線，以 Google 帳號登入並接續自己的任務。自行架設請先看[網頁版前置準備](#網頁版前置準備)。 |
 | [本機版](#本機版前置準備) | 在 Windows 上直接執行，支援建表後重新修改及核對舊檔。 |
+
+## 網頁版前置準備
+
+### 主機管理者
+
+1. **安裝執行環境。** 在 Windows 主機準備 Python 3.10 以上、Node.js 和 Tkinter。若已安裝 Python 與 Node.js 並加入 PATH，可略過版本確認。從 Git 專案中的 `Gemini雲端建表` 資料夾開啟 PowerShell，安裝 `requirements.txt` 內的套件。
+
+   ```powershell
+   python --version
+   node --version
+   python -m tkinter
+   python -m pip install -r requirements.txt
+   ```
+
+   Tkinter 檢查會開啟一個小視窗，看到後即可關閉。網站雖然在瀏覽器操作，現有後端仍會匯入本機版的共用函式，因此主機也需要 Tkinter。
+
+2. **準備 Gemini 金鑰。** 在同一資料夾建立純文字檔 `.evn`，內容填一行 `GEMINI_API_KEY=你的金鑰`。確認 Windows 沒有另外加上 `.txt` 副檔名。網頁用主機的這把金鑰呼叫 Gemini，費用由金鑰所屬專案負擔。
+3. **設定 Google Cloud。** 在用來建立 OAuth 憑證的 Cloud 專案，進入「API 和服務 → 程式庫」，啟用 Apps Script API 與 Google Sheets API。到「Google Auth Platform」完成品牌的基本資料，將「目標對象」設為外部並維持測試模式，再把要登入網站試用的 Google 帳號加入「測試使用者」。[Apps Script API 設定](https://developers.google.com/apps-script/api/how-tos/enable) · [OAuth 測試使用者](https://support.google.com/cloud/answer/15549945)
+4. **建立網頁 OAuth 用戶端。** 到「Google Auth Platform → 用戶端 → 建立用戶端」，選擇「網頁應用程式」。在「已授權的重新導向 URI」加入實際會用的網址。主機本機登入填 `https://localhost:5000/auth/callback`。跨裝置測試填 `https://你的-ngrok-網域/auth/callback`，網域可先到 ngrok 控制台的 Domains 查看，或在通道啟動後補登記。下載該網頁用戶端的 JSON，命名為 `oauth-web.json`，放在和 `app.py` 相同的資料夾。[Google OAuth 網頁用戶端設定](https://developers.google.com/identity/protocols/oauth2/web-server)
+5. **準備本機 HTTPS 憑證。** 已有可用憑證時，確認它涵蓋 `localhost`，並依程式指定的名稱放入 `.local-https/`。需要新建時，可安裝 [mkcert](https://github.com/FiloSottile/mkcert)，在主機上建立並信任本機開發憑證，再產生網站所需的兩個檔案。
+
+   ```powershell
+   mkcert -install
+   New-Item -ItemType Directory -Force .local-https
+   mkcert -cert-file .local-https/localhost-cert.pem -key-file .local-https/localhost-key.pem localhost 127.0.0.1
+   ```
+
+6. **準備跨裝置通道。** 若只在主機上測試，可略過這步。要讓其他裝置連線，主機須安裝 ngrok 並登入 Dashboard，將 Dashboard 提供的 Authtoken 用下列指令寫入本機設定。接著依[啟動測試主機](#啟動測試主機)開啟通道。[ngrok 安裝與設定](https://ngrok.com/docs/start)
+
+   ```powershell
+   ngrok config add-authtoken "換成自己的 Authtoken"
+   ```
+
+`.evn`、`oauth-web.json`、`.local-https/`、ngrok Authtoken 和使用者的 OAuth 憑證都要留在各自的主機環境。
+
+### 試用者
+
+1. 準備要登入網站的 Google 帳號，請主機管理者先加入 OAuth 測試名單，再使用對方提供的 HTTPS 網址。
+2. 若要**親自建表**，先用同一個 Google 帳號到 [Apps Script 使用者設定](https://script.google.com/home/usersettings)，開啟「Google Apps Script API」。網站目前會用你的帳號建立及部署專案，因此每個建表帳號都要完成這項設定。只在 Google 試算表填寫受邀分表時，使用有分享權限的帳號即可。
 
 ## 網頁版試用
 
@@ -19,10 +58,7 @@
 
 ### 啟動測試主機
 
-1. 先安裝下方列出的 Python、Node.js 與套件，並在程式資料夾準備 `.evn`。網頁使用同一份 Gemini 設定。Google Cloud 專案與各建表帳號也須完成下方的 API 開通步驟。
-2. 在 Google Auth Platform 建立「網頁應用程式」OAuth 用戶端，將下載的憑證放入程式資料夾並命名為 `oauth-web.json`。
-3. 為這個用戶端設定「已授權的重新導向 URI」。本機可登記 `https://localhost:5000/auth/callback`。透過 ngrok 測試時，登記 `https://你的公開網域/auth/callback`。請從對應網域的網站首頁開始登入。
-4. 將本機 TLS 測試憑證和金鑰分別放在 `.local-https/localhost-cert.pem` 與 `.local-https/localhost-key.pem`。本機瀏覽器須信任該憑證。從程式資料夾啟動網站，跨裝置時另外開一個 PowerShell 視窗執行 ngrok。
+完成前置準備後，從程式資料夾啟動網站。跨裝置測試時，另開一個 PowerShell 視窗啟動 ngrok。
 
 ```powershell
 # 第一個視窗，在程式資料夾啟動網站
@@ -31,7 +67,7 @@ python .\本機HTTPS入口.py
 ngrok http https://localhost:5000
 ```
 
-使用 ngrok 顯示的公開 HTTPS 網址，測試期間保持網站和通道執行。若 Google 顯示 `redirect_uri_mismatch`，核對 OAuth 用戶端中的 HTTPS 網域、連接埠和 `/auth/callback`。若出現「OAuth 狀態驗證失敗」，回到同一個網域的首頁，從同一個瀏覽器重新登入。
+本機測試開啟 `https://localhost:5000/`。跨裝置測試使用 ngrok 顯示的公開 HTTPS 網址，測試期間保持網站和通道執行。若 Google 顯示 `redirect_uri_mismatch`，核對 OAuth 用戶端中的 HTTPS 網域、連接埠和 `/auth/callback`。若出現「OAuth 狀態驗證失敗」，回到同一個網域的首頁，從同一個瀏覽器重新登入。
 
 OAuth 測試授權自同意起算七天。到期時登出網站，再用原帳號重新登入並授權，仍可開啟該帳號的歷史任務。[Google OAuth 測試模式](https://support.google.com/cloud/answer/15549945)
 
@@ -42,6 +78,16 @@ OAuth 測試授權自同意起算七天。到期時登出網站，再用原帳�
 3. 兩邊各自完成建表及 Apps Script 授權，確認總表出現在各自的 Drive。若要測分表，再以受邀帳號核對各自能開啟的分表、可編輯欄位、送出鎖定與總表回寫。持續同步須由承辦人在總表啟用排程。
 
 網站主機會在 `tokens/` 保存 Google OAuth 憑證，在 `outputs/` 按帳號保存任務。需求與補充會送給 Gemini，試用請使用虛構資料。
+
+### 已知問題：測試帳號登入成功，但 Google 拒絕部署
+
+跨帳號測試中，一個測試帳號已成功建表，另一個帳號登入並核對方案後，按「確認並開始部署」時遭 Google 拒絕。任務紀錄顯示失敗發生在建立 Apps Script 專案時，未取得專案 ID，因此未進入 Web App 部署、第二次 Google 授權及試算表初始化。現有紀錄無法確認 Google 拒絕的具體原因。
+
+目前網站以建表者的身分為每個任務建立並部署 Apps Script 專案。Google 除了要求團隊在 Cloud 專案中啟用 Apps Script API，也要求每位建表者在自己的帳號允許第三方應用程式管理 Apps Script 專案。這個帳號設定在網站登入授權之外，切換 OAuth 正式發布也不會代為開啟。[Google Apps Script API 存取說明](https://developers.google.com/apps-script/api/how-tos/enable)
+
+試用者可先用同一個建表帳號開啟 [Apps Script 使用者設定](https://script.google.com/home/usersettings)，確認「Google Apps Script API」已開啟，再回網站從歷史清單開啟原任務，按「確認並開始部署」。若開關已開啟且重試仍失敗，請記下錯誤時間和訊息，供後續確認遭拒原因。既有方案與建表設定已保存。
+
+後續目標是讓使用者只需在 Google 授權畫面同意權限。單表可評估改用 Sheets API 直接建表。需要分發、送出鎖定與定時同步的模式，可評估由團隊預先部署共用 Apps Script，再驗證各帳號的任務隔離及排程執行身分。這兩項調整目前都還未接入。
 
 ## 本機版前置準備
 
