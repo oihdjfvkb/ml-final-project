@@ -79,15 +79,27 @@ OAuth 測試授權自同意起算七天。到期時登出網站，再用原帳�
 
 網站主機會在 `tokens/` 保存 Google OAuth 憑證，在 `outputs/` 按帳號保存任務。需求與補充會送給 Gemini，試用請使用虛構資料。
 
+### 實驗版：共用 Apps Script 建立單表
+
+主機管理者可另外建立一個獨立 Apps Script 專案，依序把 `功能模組/Engine.gs`、`功能模組/Google.gs`、`功能模組/初始化.gs` 和 `共用單表.gs` 放入同一專案。部署成網頁應用程式，選擇「以存取者的身分執行」，並將存取範圍設為能讓預定的 Google 測試帳號開啟。若手動配置 `appsscript.json` 的 `oauthScopes`，請加入下列完整權限網址，前綴為 `https://www.googleapis.com/auth/`。
+
+- `spreadsheets`、`drive`、`userinfo.email`、`script.external_request`
+
+在 Apps Script 專案設定的「指令碼屬性」加入 `SHARED_QUICK_SITE`，值為網站的公開 HTTPS 網域，結尾不加斜線。加入 `SHARED_QUICK_KEY`，值為主機管理者產生的隨機密鑰。Flask 啟動前在其 PowerShell 設定同一個 `SHARED_QUICK_KEY`，以及 `SHARED_QUICK_WEB_APP_URL`，值為 Google 部署後提供的 `/exec` 網址。密鑰請保留在主機與指令碼屬性。Google 的 Apps Script 需要能從外部連到這個網站網域。
+
+啟用後，尚未部署的單表任務在確認檔名後會開啟共用授權頁。請使用登入網站的原帳號，完成後回到網站即可看到總表和使用說明。這條路徑尚待真實帳號完整驗收。兩種分表模式繼續依原方式部署。
+
+共用專案與試算表是各自獨立的 Drive 檔案。停用這個部署後，已建立單表的內容、下拉選單與統計公式仍可使用。需要由 Apps Script 持續執行的功能則要保留相應專案與部署。
+
 ### 已知問題：測試帳號登入成功，但 Google 拒絕部署
 
 跨帳號測試中，一個測試帳號已成功建表，另一個帳號登入並核對方案後，按「確認並開始部署」時遭 Google 拒絕。任務紀錄顯示失敗發生在建立 Apps Script 專案時，未取得專案 ID，因此未進入 Web App 部署、第二次 Google 授權及試算表初始化。現有紀錄無法確認 Google 拒絕的具體原因。
 
 目前網站以建表者的身分為每個任務建立並部署 Apps Script 專案。Google 除了要求團隊在 Cloud 專案中啟用 Apps Script API，也要求每位建表者在自己的帳號允許第三方應用程式管理 Apps Script 專案。這個帳號設定在網站登入授權之外，切換 OAuth 正式發布也不會代為開啟。[Google Apps Script API 存取說明](https://developers.google.com/apps-script/api/how-tos/enable)
 
-試用者可先用同一個建表帳號開啟 [Apps Script 使用者設定](https://script.google.com/home/usersettings)，確認「Google Apps Script API」已開啟，再回網站從歷史清單開啟原任務，按「確認並開始部署」。若開關已開啟且重試仍失敗，請記下錯誤時間和訊息，供後續確認遭拒原因。既有方案與建表設定已保存。
+若 Google 拒絕部署，錯誤提示會提供「開啟 Apps Script 設定」和「重試建表」。設定會另開分頁，請使用登入網站的同一個帳號，點選「Google Apps Script API」、開啟並儲存。同一帳號只需設定一次。返回原頁按「重試建表」即可沿用先前確認的方案與檔名。若開關原本已開啟，請核對登入帳號，以及網站是否已取得 Apps Script 專案和部署權限。
 
-後續目標是讓使用者只需在 Google 授權畫面同意權限。單表可評估改用 Sheets API 直接建表。需要分發、送出鎖定與定時同步的模式，可評估由團隊預先部署共用 Apps Script，再驗證各帳號的任務隔離及排程執行身分。這兩項調整目前都還未接入。
+單表另有 Sheets API 請求產生原型，尚未接入網頁建表。分表目前使用建表者各自的 Apps Script 專案，每個任務會建立一個專案。寄信、送出與同步需要保留對應的雲端專案及部署。共用分表模式尚未實作。
 
 ## 本機版前置準備
 

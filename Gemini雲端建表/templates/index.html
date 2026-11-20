@@ -251,6 +251,15 @@ async function deployTask() {
   await requestBuild({fileTitle: title, reviewed: true, reviewId: currentTask.reviewId}, '正在啟動部署…');
 }
 
+async function retryDeployment() {
+  const task = currentTask;
+  if (busy || task?.progress?.status !== 'error' || task.progress.recovery !== 'apps_script_access'
+      || !task.reviewId || !task.defaultTitle) return;
+  await requestBuild({
+    fileTitle: task.defaultTitle, reviewed: true, reviewId: task.reviewId,
+  }, '正在重試建表…');
+}
+
 async function requestBuild(body, message) {
   setLoading(true, message);
   try {
@@ -377,6 +386,14 @@ function renderProgress(data) {
   } else if (p.status === 'awaiting_auth') {
     box.innerHTML = `<div class="alert"><strong>⚠️ 需要最後一步授權：</strong><br>${escapeHtml(p.message)}<br><br>
       <a href="${p.launchUrl}" target="_blank" class="btn">前往 Google 完成建表授權</a></div>`;
+  } else if (p.status === 'error' && p.recovery === 'apps_script_access') {
+    box.innerHTML = `<div class="alert alert-warn">
+      <strong>Google 拒絕這次 Apps Script 部署。</strong>
+      <p>請用登入網站的同一個 Google 帳號開啟設定，點「Google Apps Script API」、開啟並儲存。同一帳號只需設定一次。</p>
+      <p>若開關已開啟，請核對登入帳號及 Apps Script 專案和部署權限。完成後回到這個任務重試，已確認的方案和檔名會保留。</p>
+      <a href="https://script.google.com/home/usersettings" target="_blank" rel="noopener noreferrer" class="btn btn-outline">開啟 Apps Script 設定</a>
+      <button type="button" class="btn" onclick="retryDeployment()">重試建表</button>
+    </div>`;
   } else if (p.status === 'error') {
     box.innerHTML = `<div class="alert alert-warn">❌ ${escapeHtml(p.message)}</div>`;
   } else {

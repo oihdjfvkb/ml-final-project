@@ -1,4 +1,6 @@
 import json
+import os
+import re
 import secrets
 import shutil
 import threading
@@ -105,7 +107,7 @@ def reply_task(user_id: str, run_id: str, message: str) -> dict:
         progress_path = directory / "web-progress.json"
         if progress_path.is_file() and parse_json(progress_path.read_text(encoding="utf-8")).get("status") == "running":
             raise ValueError("目前正在準備建表，請等候完成後再修改。")
-        if state.get("provisionedProject") or state.get("cloud") or state.get("webCallbackSecret"):
+        if any(state.get(key) for key in ("provisionedProject", "cloud", "webCallbackSecret", "sharedQuick")):
             raise ValueError("此任務已確認建表，請先完成目前任務。建表後修改尚待接入網站。")
         if message == "確認信件" and state["mode"] != "quick":
             invitation = (state.get("draft") or {}).get("invitation")
@@ -175,6 +177,10 @@ def format_task_response(directory: Path, state: dict) -> dict:
     progress_file = directory / "web-progress.json"
     progress = parse_json(progress_file.read_text(encoding="utf-8")) if progress_file.is_file() else {}
     progress.pop("secret", None)
+    if (progress.get("status") == "error" and state.get("fileTitle") and state.get("artifact")
+            and progress.get("message") == google_error_message(GoogleAPIError("POST", "/projects", 403))):
+        # Older tasks saved the friendly message without the HTTP status.
+        progress.setdefault("recovery", "apps_script_access")
     receipt_file = directory / "web-completion.json"
     completion = parse_json(receipt_file.read_text(encoding="utf-8")) if receipt_file.is_file() else None
     stamp = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H%M%S")
@@ -194,7 +200,7 @@ def format_task_response(directory: Path, state: dict) -> dict:
         "completion": completion,
         "reviewText": deployment_review(state["config"]) if state.get("config") else None,
         "reviewId": state.get("artifact"),
-        "canRevise": not any(state.get(key) for key in ("cloud", "provisionedProject", "webCallbackSecret")),
+        "canRevise": not any(state.get(key) for key in ("cloud", "provisionedProject", "webCallbackSecret", "sharedQuick")),
     }
 
 
@@ -204,7 +210,7 @@ def _set_progress(directory: Path, status: str, message: str, **extra):
 
 
 def start_async_build(user_id, run_id, file_title, callback_url_template, *,
-                      accepted_unsupported=False, reviewed=False, review_id=None):
+                      accepted_unsupported=False, reviewed=False, review_id=None, owner_email=""):
     """Prepare a reviewable build, or deploy the exact artifact the user reviewed."""
     if not shutil.which("node"):
         raise ValueError("伺服器環境缺少 Node.js，無法驗證與生成 Apps Script")
@@ -236,6 +242,22 @@ def start_async_build(user_id, run_id, file_title, callback_url_template, *,
                 raise ValueError("部署已開始，請沿用此任務的檔名。")
             if (state.get("cloud") or {}).get("webAppUrl") and not state.get("webCallbackSecret"):
                 raise ValueError("此舊版部署沒有網站完成通知設定，請建立新任務。")
+            shared_url = os.environ.get("SHARED_QUICK_WEB_APP_URL", "").strip()
+            if state["mode"] == "quick" and shared_url and not (
+                state.get("cloud") or state.get("provisionedProject") or state.get("webCallbackSecret")
+            ):
+                if not re.fullmatch(r"https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec", shared_url):
+                    raise ValueError("共用建表網頁網址設定不正確。")
+                if not os.environ.get("SHARED_QUICK_KEY") or not owner_email:
+                    raise ValueError("共用建表需要網站驗證金鑰及已登入的 Google 信箱。")
+                ticket = secrets.token_urlsafe(32)
+                state["sharedQuick"] = {"ticket": ticket, "owner": owner_email.strip().casefold()}
+                state["fileTitle"] = title
+                write_state(state_path, state)
+                launch_url = shared_url + "?" + urlencode({"u": user_id, "r": run_id, "ticket": ticket})
+                _set_progress(directory, "awaiting_auth", "請前往 Google 授權並建立單表。",
+                              launchUrl=launch_url, reviewText=deployment_review(state["config"]))
+                return
             callback_secret = state.get("webCallbackSecret") or secrets.token_urlsafe(24)
             callback_url = callback_url_template.replace("__SECRET__", callback_secret)
             validate_web_callback(callback_url)
@@ -245,7 +267,7 @@ def start_async_build(user_id, run_id, file_title, callback_url_template, *,
         else:
             if draft.get("unsupported") and not accepted_unsupported:
                 raise ValueError("請先確認是否接受方案列出的限制。")
-            if state.get("webCallbackSecret") or state.get("provisionedProject") or state.get("cloud"):
+            if any(state.get(key) for key in ("webCallbackSecret", "provisionedProject", "cloud", "sharedQuick")):
                 raise ValueError("此任務已開始部署，請使用原設定重試。")
         write_state(state_path, state)
         _set_progress(directory, "running", "正在部署 Apps Script…" if reviewed else "正在準備建表設定…")
@@ -300,11 +322,54 @@ def start_async_build(user_id, run_id, file_title, callback_url_template, *,
                     secret=callback_secret,
                 )
         except GoogleAPIError as err:
-            _set_progress(directory, "error", google_error_message(err)) 
+            if reviewed and err.code == 403:
+                _set_progress(directory, "error", "Google 拒絕這次 Apps Script 部署。",
+                              recovery="apps_script_access")
+            else:
+                _set_progress(directory, "error", google_error_message(err))
         except Exception as err:
             _set_progress(directory, "error", f"建表失敗：{err}")
 
     threading.Thread(target=worker, daemon=True).start()
+
+
+def shared_quick_request(user_id, run_id, key, data):
+    expected_key = os.environ.get("SHARED_QUICK_KEY", "")
+    if not expected_key or not secrets.compare_digest(key.encode(), expected_key.encode()):
+        raise PermissionError("無效的共用建表驗證")
+    if not isinstance(data, dict):
+        raise ValueError("建表要求格式不符")
+    directory = get_task_dir(user_id, run_id)
+    state_path = directory / "session.json"
+    if not state_path.is_file():
+        raise FileNotFoundError()
+    with session_lock(directory):
+        state = parse_json(state_path.read_text(encoding="utf-8"))
+        handoff = state.get("sharedQuick") or {}
+        ticket, actor = data.get("ticket"), data.get("email")
+        if (
+            state.get("mode") != "quick" or not handoff or not isinstance(ticket, str)
+            or not secrets.compare_digest(ticket.encode(), handoff["ticket"].encode())
+            or not isinstance(actor, str) or actor.strip().casefold() != handoff["owner"]
+        ):
+            raise PermissionError("無法開啟此建表任務")
+        receipt = directory / "web-completion.json"
+        if receipt.is_file():
+            result = parse_json(receipt.read_text(encoding="utf-8"))
+            _set_progress(directory, "completed", "試算表已建立完成！", completion=result)
+            return {"completion": result}
+        config = {**state["config"], "title": state["fileTitle"]}
+        if data.get("action") == "load":
+            return {"config": config, "guideText": local_usage_guide(config)}
+        sheet_id = data.get("sheetId")
+        if data.get("action") != "complete" or not isinstance(sheet_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", sheet_id):
+            raise ValueError("回傳的建表結果格式不符")
+        result = {
+            "runId": run_id, "done": True, "count": 0,
+            "masterUrl": f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit",
+        }
+        _save_web_completion(directory, config, result)
+        return {"completion": result}
 
 
 def handle_web_callback(user_id: str, run_id: str, secret: str, result: dict):
@@ -334,6 +399,10 @@ def handle_web_callback(user_id: str, run_id: str, secret: str, result: dict):
     ):
         raise ValueError("回傳的建表結果格式不符")
 
+    _save_web_completion(directory, config, result)
+
+
+def _save_web_completion(directory, config, result):
     if not result.get("guideText"):
         result["guideText"] = local_usage_guide(config) 
 

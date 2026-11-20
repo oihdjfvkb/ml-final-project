@@ -9,6 +9,7 @@ from web_service import (
     create_task,
     format_task_response,
     get_task_dir,
+    shared_quick_request,
     handle_web_callback,
     list_user_tasks,
     reply_task,
@@ -129,10 +130,24 @@ def api_task_deploy(run_id):
     try:
         start_async_build(user["user_id"], run_id, data.get("fileTitle", ""), callback_template,
                           accepted_unsupported=data.get("acceptedUnsupported") is True,
-                          reviewed=data.get("reviewed") is True, review_id=data.get("reviewId"))
+                          reviewed=data.get("reviewed") is True, review_id=data.get("reviewId"),
+                          owner_email=user["email"])
         return jsonify({"ok": True})
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+
+
+@app.post("/api/shared-quick/<user_id>/<run_id>")
+def api_shared_quick(user_id, run_id):
+    try:
+        result = shared_quick_request(
+            user_id, run_id, request.headers.get("X-Shared-Build-Key", ""), request.get_json(),
+        )
+        return jsonify(result)
+    except (PermissionError, FileNotFoundError):
+        return jsonify({"error": "無法開啟此建表任務，請確認使用原本的 Google 帳號。"}), 403
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
 
 
 # 注意：此路由是給 Google Apps Script 網頁端 fetch POST 回傳結果用的，支援跨網域 (CORS)
