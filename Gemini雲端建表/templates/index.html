@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 試算表助手（Web 雛形）</title>
+  <style>
+    :root { --primary: #1a73e8; --bg: #f4f6f9; --card: #ffffff; --text: #1f2937; --border: #e5e7eb; }
+    * { box-sizing: border-box; font-family: "Microsoft JhengHei", system-ui, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; }
+
+    /* 頂部導覽列：縮小高度與字級 */
+    header { background: var(--card); border-bottom: 1px solid var(--border); padding: 8px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+    .brand { font-weight: 700; font-size: 1.05rem; color: var(--primary); }
+
+    /* 按鈕樣式：緊湊化 */
+    .btn { background: var(--primary); color: #fff; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 0.9rem; text-decoration: none; display: inline-block; }
+    .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+    .btn-outline { background: transparent; color: var(--primary); border: 1px solid var(--primary); }
+    .btn-success { background: #16a34a; }
+
+    /* 主容器：電腦與筆電維持左右雙欄 */
+    .container { max-width: 1360px; margin: 0 auto; padding: 14px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+
+    /* 僅在真正的手機窄螢幕（<= 640px）才切換為單欄 */
+    @media (max-width: 640px) {
+      .container { grid-template-columns: 1fr; padding: 10px; gap: 12px; }
+      select, textarea, input[type="text"], .btn { font-size: 16px; padding: 10px; }
+    }
+
+    /* 卡片與表單元件：減少多餘留白，讓一屏可看完 */
+    .card { background: var(--card); border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    h3 { margin: 0 0 10px 0; font-size: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
+    label { display: block; font-size: 0.85rem; color: #4b5563; margin-bottom: 4px; }
+    select, textarea, input[type="text"] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.9rem; margin-bottom: 10px; }
+    textarea { min-height: 68px; resize: vertical; }
+
+    /* 對話與預覽框：限制高度並開啟捲軸 */
+    .chat-box { max-height: 210px; overflow-y: auto; background: #f9fafb; padding: 10px; border-radius: 6px; border: 1px solid var(--border); margin-bottom: 10px; white-space: pre-wrap; line-height: 1.45; font-size: 0.9rem; }
+    .msg-user { color: #1d4ed8; font-weight: 600; margin-top: 6px; }
+    .badge { display: inline-block; background: #e0f2fe; color: #0369a1; padding: 3px 10px; border-radius: 99px; font-size: 0.82rem; }
+    .alert { padding: 10px 12px; border-radius: 6px; background: #eff6ff; border-left: 4px solid var(--primary); margin: 10px 0; white-space: pre-wrap; font-size: 0.88rem; }
+    .alert-warn { background: #fef2f2; border-left-color: #dc2626; color: #991b1b; }
+    .alert-ok { background: #f0fdf4; border-left-color: #16a34a; color: #166534; }
+  </style>
+</head>
+<body>
+<header>
+  <div class="brand">📊 AI 試算表助手（跨裝置 Web 雛形）</div>
+  <div>
+    {% if user %}
+      <span class="badge">{{ user.email }}</span>
+      <a href="/logout" class="btn btn-outline" style="padding:5px 10px; margin-left:8px;">登出</a>
+    {% else %}
+      <a href="/login" class="btn">使用 Google 帳號登入</a>
+    {% endif %}
+  </div>
+</header>
+
+{% if not user %}
+  <div style="max-width:520px; margin:60px auto; padding:20px;">
+    <div class="card" style="text-align:center;">
+      <h2>歡迎使用 AI 雲端建表</h2>
+      <p style="color:#4b5563;">登入後系統將自動隔離您的任務紀錄，並直接把試算表建立在您的 Google 雲端硬碟中。</p>
+      <a href="/login" class="btn" style="margin-top:10px;">使用 Google 帳號登入並授權</a>
+    </div>
+  </div>
+{% else %}
+  <div class="container">
+    <!-- 左欄：需求輸入與對話 -->
+    <div class="card">
+      <h3>1. 需求規劃與多輪對話</h3>
+      <div style="display:flex; gap:8px; margin-bottom:10px;">
+        <select id="historySelect" onchange="loadTask(this.value)" style="margin:0;">
+          <option value="">-- 建立新任務，或選擇歷史任務 --</option>
+        </select>
+      </div>
+      <label>選擇建表模式</label>
+      <select id="modeSelect">
+        <option value="quick">建立單表（報名、登記、統計）</option>
+        <option value="submit">分發後收回（依信箱拆表並回收）</option>
+        <option value="sync">分發並持續同步（定時回寫進度）</option>
+      </select>
+      <div class="chat-box" id="chatLog">請在下方輸入想建立的試算表需求...</div>
+      <textarea id="promptInput" rows="3" placeholder="例如：做一份活動報名表，欄位有姓名、班級和參加狀態（參加/候補/取消），統計參加人數。"></textarea>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button class="btn" id="btnStart" onclick="startTask()">開始新任務</button>
+        <button class="btn btn-outline" id="btnReply" onclick="replyTask()" disabled>送出回覆或提問</button>
+      </div>
+    </div>
+
+    <!-- 右欄：方案預覽與雲端部署 -->
+    <div class="card">
+      <h3>2. 方案確認與雲端建表</h3>
+      <div id="planArea" style="white-space:pre-wrap; line-height:1.6; color:#374151;">尚未產生規劃方案。</div>
+      <div id="questionArea"></div>
+
+      <div id="deployBox" style="margin-top:16px; border-top:1px solid var(--border); padding-top:14px;">
+        <label>確認試算表檔名</label>
+        <input type="text" id="fileTitleInput" />
+        <button class="btn btn-success" id="btnDeploy" onclick="deployTask()">確認方案並開始建表</button>
+      </div>
+
+      <div id="statusBox" style="margin-top:14px;"></div>
+    </div>
+  </div>
+
+<script>
+let currentRunId = null;
+let pollTimer = null;
+
+async function refreshTaskList() {
+  const res = await fetch('/api/tasks');
+  const data = await res.json();
+  const sel = document.getElementById('historySelect');
+  sel.innerHTML = '<option value="">-- 建立新任務，或選擇歷史任務 --</option>';
+  (data.tasks || []).forEach(t => {
+    const opt = document.createElement('option');
+    opt.value = t.runId;
+    opt.textContent = `[${t.modeLabel}] ${t.title} ${t.completed ? '✅' : ''}`;
+    if (t.runId === currentRunId) opt.selected = true;
+    sel.appendChild(opt);
+  });
+}
+
+async function loadTask(runId) {
+  if (!runId) { currentRunId = null; return; }
+  const res = await fetch(`/api/tasks/${runId}`);
+  const data = await res.json();
+  if (data.error) return alert(data.error);
+  renderState(data);
+}
+
+async function startTask() {
+  const text = document.getElementById('promptInput').value.trim();
+  if (!text) return alert('請先輸入需求');
+  setLoading(true, 'AI 正在規劃方案...');
+  const res = await fetch('/api/tasks', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ mode: document.getElementById('modeSelect').value, request: text })
+  });
+  const data = await res.json();
+  setLoading(false);
+  if (data.error) return alert(data.error);
+  document.getElementById('promptInput').value = '';
+  renderState(data);
+  refreshTaskList();
+}
+
+async function replyTask() {
+  const text = document.getElementById('promptInput').value.trim();
+  if (!text || !currentRunId) return;
+  setLoading(true, 'AI 正在更新方案...');
+  const res = await fetch(`/api/tasks/${currentRunId}/reply`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ message: text })
+  });
+  const data = await res.json();
+  setLoading(false);
+  if (data.error) return alert(data.error);
+  document.getElementById('promptInput').value = '';
+  renderState(data);
+}
+
+async function deployTask() {
+  if (!currentRunId) return;
+  const title = document.getElementById('fileTitleInput').value.trim();
+  setLoading(true, '正在啟動部署...');
+  const res = await fetch(`/api/tasks/${currentRunId}/deploy`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ fileTitle: title })
+  });
+  const data = await res.json();
+  setLoading(false);
+  if (data.error) return alert(data.error);
+  startPolling();
+}
+
+function startPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(async () => {
+    if (!currentRunId) return;
+    const res = await fetch(`/api/tasks/${currentRunId}`);
+    const data = await res.json();
+    renderProgress(data);
+    if (data.completion || (data.progress && data.progress.status === 'error')) {
+      clearInterval(pollTimer);
+      refreshTaskList();
+    }
+  }, 2000);
+}
+
+function renderState(data) {
+  currentRunId = data.runId;
+  document.getElementById('modeSelect').value = data.mode;
+  document.getElementById('btnReply').disabled = false;
+
+  const log = document.getElementById('chatLog');
+  log.innerHTML = data.userTurns.map((t, i) => `<div class="msg-user">你：${t}</div>`).join('');
+  if (data.draft && data.draft.answer) {
+    log.innerHTML += `<div>AI 回覆：${data.draft.answer}</div>`;
+  }
+
+  if (data.draft) {
+    document.getElementById('planArea').textContent = data.draft.plan;
+    const qArea = document.getElementById('questionArea');
+    qArea.innerHTML = '';
+    if (data.draft.questions && data.draft.questions.length > 0) {
+      qArea.innerHTML = `<div class="alert"><strong>請先回答以下問題：</strong>\n- ${data.draft.questions.join('\n- ')}</div>`;
+      document.getElementById('btnDeploy').disabled = true;
+    } else {
+      document.getElementById('btnDeploy').disabled = false;
+      document.getElementById('fileTitleInput').value = data.defaultTitle;
+    }
+  }
+  renderProgress(data);
+}
+
+function renderProgress(data) {
+  const box = document.getElementById('statusBox');
+  if (data.completion) {
+    box.innerHTML = `<div class="alert alert-ok"><strong>🎉 建表完成！</strong><br><br>
+      <a href="${data.completion.masterUrl}" target="_blank" class="btn btn-success">開啟 Google 試算表總表</a>
+      <pre style="white-space:pre-wrap; margin-top:12px;">${data.completion.guideText || ''}</pre></div>`;
+    return;
+  }
+  const p = data.progress || {};
+  if (p.status === 'running') {
+    box.innerHTML = `<div class="alert">⏳ ${p.message}</div>`;
+  } else if (p.status === 'awaiting_auth') {
+    box.innerHTML = `<div class="alert"><strong>⚠️ 需要最後一步授權：</strong><br>${p.message}<br><br>
+      <a href="${p.launchUrl}" target="_blank" class="btn">前往 Google 完成建表授權</a></div>`;
+    if (!pollTimer) startPolling();
+  } else if (p.status === 'error') {
+    box.innerHTML = `<div class="alert alert-warn">❌ ${p.message}</div>`;
+  } else {
+    box.innerHTML = '';
+  }
+}
+
+function setLoading(isLoading, msg = '') {
+  document.getElementById('btnStart').disabled = isLoading;
+  document.getElementById('btnReply').disabled = isLoading || !currentRunId;
+  if (isLoading) document.getElementById('statusBox').innerHTML = `<div class="alert">⏳ ${msg}</div>`;
+}
+
+refreshTaskList();
+</script>
+{% endif %}
+</body>
+</html>
