@@ -4,7 +4,7 @@ import json
 import os
 import re
 from pathlib import Path
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from deploy import GoogleAPIError, google_request, initialize_until_ready
@@ -94,9 +94,25 @@ def provision_project(state, save, client_file=None, recover_script_id=None, *, 
     return saved
 
 
-def publish(directory, state, save, script_id, access, client_file=None, *, browser_init=False, authorization=None):
+def validate_web_callback(url):
+    # Web deployments can only embed a callback to the server's specific task route.
+    origin = r"https://[A-Za-z0-9.-]+"
+    endpoint = r"/api/callback/[A-Za-z0-9]+/[A-Za-z0-9]+/[A-Za-z0-9_-]{32,100}"
+    if re.fullmatch(origin + r"(?::[1-9][0-9]{0,4})?" + endpoint, url):
+        try:
+            urlsplit(url).port
+        except ValueError:
+            pass
+        else:
+            return
+    raise ValueError("網站完成通知網址格式不正確，請使用 HTTPS 網址。")
+
+
+def publish(directory, state, save, script_id, access, client_file=None, *, browser_init=False, authorization=None, web_callback=""):
     if browser_init and access != "MYSELF":
         raise ValueError("瀏覽器部署的存取設定不支援")
+    if browser_init and web_callback:
+        validate_web_callback(web_callback)
     provisioned_id = state.get("provisionedProject", {}).get("scriptId")
     if provisioned_id and provisioned_id != script_id:
         raise ValueError("此任務已建立空白專案，請使用已保存的專案 ID")
@@ -142,6 +158,7 @@ def publish(directory, state, save, script_id, access, client_file=None, *, brow
         source = source.replace("function doGet(event, runsAsAssignee) {",
                                 "function showSubmission_(event, runsAsAssignee) {", 1)
         source += "\nconst EXPECTED_WEB_OWNER = " + json.dumps(owner.strip().lower()) + ";\n"
+        source += "\nconst EXPECTED_WEB_CALLBACK = " + json.dumps(web_callback) + ";\n"
         previous = state.get("priorWebAppUrl", "")
         if not re.fullmatch(r"https://script\.google\.com/macros/s/[A-Za-z0-9_-]+/exec", previous):
             previous = ""

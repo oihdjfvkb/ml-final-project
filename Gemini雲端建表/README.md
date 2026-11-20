@@ -2,7 +2,48 @@
 
 描述要處理的工作，確認方案後，程式在你授權的 Google 帳號中建立試算表。可以做活動報名表，也可以依信箱拆分評分或巡檢資料、發送邀請、收回資料並統計等多種不同用途的試算表。
 
-## 前置準備
+| 入口 | 適用情境 |
+| --- | --- |
+| [網頁版](#網頁版試用) | 用電腦或手機連線，以 Google 帳號登入並接續自己的任務。 |
+| [本機版](#本機版前置準備) | 在 Windows 上直接執行，支援建表後重新修改及核對舊檔。 |
+
+## 網頁版試用
+
+開啟測試主機提供的 HTTPS 網址，點選「使用 Google 帳號登入並授權」。主機管理者先在 **Google Auth Platform → 目標對象 → 測試使用者** 加入試用者實際登入的 Google 帳號。
+
+1. 選擇[建表模式](#選模式)，輸入需求並按「開始新任務」。用「送出回覆或提問」補充需求。
+2. 分表模式會顯示邀請信用語。可按「修改信件」請 AI 更新共用或個別文案，核對後按「確認信件」。文案異動後需要重新確認。
+3. 按「確認方案並產生建表設定」，核對下拉選單、統計、送出方式及信件，勾選確認並核對檔名，再按「確認並開始部署」。
+4. 點選「前往 Google 完成建表授權」，用登入網站的同一個 Google 帳號完成 Apps Script 授權與初始化。保留網站及建表頁，等待結果顯示，再開啟總表與使用說明。
+5. 重新登入同一帳號可從下拉選單開啟自己的歷史任務。網頁要另建一版可開始新任務。
+
+### 啟動測試主機
+
+1. 先安裝下方列出的 Python、Node.js 與套件，並在程式資料夾準備 `.evn`。網頁使用同一份 Gemini 設定。Google Cloud 專案與各建表帳號也須完成下方的 API 開通步驟。
+2. 在 Google Auth Platform 建立「網頁應用程式」OAuth 用戶端，將下載的憑證放入程式資料夾並命名為 `oauth-web.json`。
+3. 為這個用戶端設定「已授權的重新導向 URI」。本機可登記 `https://localhost:5000/auth/callback`。透過 ngrok 測試時，登記 `https://你的公開網域/auth/callback`。請從對應網域的網站首頁開始登入。
+4. 將本機 TLS 測試憑證和金鑰分別放在 `.local-https/localhost-cert.pem` 與 `.local-https/localhost-key.pem`。本機瀏覽器須信任該憑證。從程式資料夾啟動網站，跨裝置時另外開一個 PowerShell 視窗執行 ngrok。
+
+```powershell
+# 第一個視窗，在程式資料夾啟動網站
+python .\本機HTTPS入口.py
+# 第二個視窗，讓其他裝置連到網站
+ngrok http https://localhost:5000
+```
+
+使用 ngrok 顯示的公開 HTTPS 網址，測試期間保持網站和通道執行。若 Google 顯示 `redirect_uri_mismatch`，核對 OAuth 用戶端中的 HTTPS 網域、連接埠和 `/auth/callback`。若出現「OAuth 狀態驗證失敗」，回到同一個網域的首頁，從同一個瀏覽器重新登入。
+
+OAuth 測試授權自同意起算七天。到期時登出網站，再用原帳號重新登入並授權，仍可開啟該帳號的歷史任務。[Google OAuth 測試模式](https://support.google.com/cloud/answer/15549945)
+
+### 跨帳號驗收
+
+1. 用兩個瀏覽器設定檔或裝置開啟同一個網站，分別登入 A、B 帳號。核對頁面右上角顯示的帳號。
+2. 兩邊各建一個名稱不同的虛構任務，重新整理後核對歷史清單各自只顯示自己的任務。
+3. 兩邊各自完成建表及 Apps Script 授權，確認總表出現在各自的 Drive。若要測分表，再以受邀帳號核對各自能開啟的分表、可編輯欄位、送出鎖定與總表回寫。持續同步須由承辦人在總表啟用排程。
+
+網站主機會在 `tokens/` 保存 Google OAuth 憑證，在 `outputs/` 按帳號保存任務。需求與補充會送給 Gemini，試用請使用虛構資料。
+
+## 本機版前置準備
 
 使用 Windows、Python 3.10 以上和 Node.js。若已安裝 Python 與 Node.js，且兩者皆已加入 PATH，可略過安裝與前兩行的版本確認。若已安裝 requirements.txt 所列套件，也可略過最後一行。需要時，在本資料夾開啟 PowerShell 執行以下指令。
 
@@ -13,7 +54,7 @@ python -m pip install -r requirements.txt
 ```
 
 1. **Gemini API**：在本資料夾建立 `.evn`，寫入一行 `GEMINI_API_KEY=你的金鑰`。入口目前使用付費 Gemini API，程式指定的模型為 `gemini-3.8-flash`。費用依金鑰所屬專案計算。
-2. **Google Cloud**：在準備使用的 Cloud 專案啟用 Apps Script API 與 Google Sheets API。在 Google Auth Platform 建立「電腦版應用程式」OAuth 用戶端。若應用仍在測試模式，將負責建表的 Google 帳號加入測試使用者。
+2. **Google Cloud**：在準備使用的 Cloud 專案啟用 Apps Script API 與 Google Sheets API。本機版需在 Google Auth Platform 建立「電腦版應用程式」OAuth 用戶端。若應用仍在測試模式，將負責建表的 Google 帳號加入測試使用者。
 3. **Google 授權檔**：下載 OAuth JSON，放到本資料夾並命名為 `oauth-client.local.json`。登入同一個帳號，在 [Apps Script 使用者設定](https://script.google.com/home/usersettings) 開啟 Apps Script API 存取。
 
 團隊測試請使用虛構業務資料、自己控制的測試帳號和各自的憑證。需求與補充會送到 Gemini，對話、模型呼叫紀錄及部署進度會存入本機 `outputs/`。分表連結及使用說明可能含收件人資訊，應按任務的存取權限提供。
@@ -83,6 +124,8 @@ python ".\簡易入口.py"
 ```mermaid
 flowchart TD
     UI["本機 Tkinter 入口"] --> MAIN["Python 任務與多輪對話"]
+    WEB["瀏覽器與 Flask"] --> SERVICE["網站任務與 Google OAuth"]
+    SERVICE --> MAIN
     MAIN --> AI["Gemini 規劃、提問及產生 JSON"]
     AI --> MAIN
     MAIN --> VALIDATE["Python 規格與 Apps Script Engine 驗證"]
@@ -91,6 +134,7 @@ flowchart TD
     PUBLISH --> INIT["瀏覽器授權與初始化"]
     INIT --> DRIVE["Google Drive 總表、分表與使用說明"]
     INIT --> UI
+    INIT --> SERVICE
     DRIVE --> ACTIONS["總表管理、寄信、送出與排程"]
 ```
 

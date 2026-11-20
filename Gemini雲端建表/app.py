@@ -1,9 +1,10 @@
 import os
 import secrets
+from urllib.parse import urljoin
 from flask import Flask, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from web_auth import complete_google_login, get_google_login_url
+from web_auth import complete_google_login, configured_local_callback, get_google_login_url
 from web_service import (
     create_task,
     format_task_response,
@@ -15,14 +16,17 @@ from web_service import (
 )
 from main import parse_json
 
-# 本機 http://127.0.0.1 測試 OAuth 必須開啟（正式 HTTPS 環境可移除）
-if os.environ.get("FLASK_ENV") != "production":
-    os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"
-
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 # 支援部署到 Render 等反向代理平台時正確辨識 HTTPS 網址
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+
+
+@app.before_request
+def require_https():
+    if not request.is_secure:
+        return "請使用 HTTPS 網址開啟網站。", 403
 
 
 def current_user():
@@ -37,6 +41,10 @@ def index():
 @app.route("/login")
 def login():
     redirect_uri = url_for("auth_callback", _external=True)
+    configured_uri = configured_local_callback(redirect_uri)
+    if configured_uri != redirect_uri:
+        # Start on the configured host so the callback receives the same session cookie.
+        return redirect(urljoin(configured_uri, url_for("login")))
     auth_url, state, code_verifier = get_google_login_url(redirect_uri)
     session["oauth_state"] = state
     session["code_verifier"] = code_verifier
@@ -45,10 +53,16 @@ def login():
 
 @app.route("/auth/callback")
 def auth_callback():
-    state = session.pop("oauth_state", None)
-    code_verifier = session.pop("code_verifier", None)
+    if not request.args:
+        return redirect(url_for("index"))
+
+    state = session.get("oauth_state")
     if not state or request.args.get("state") != state:
         return "OAuth 狀態驗證失敗，請回首頁重新登入。", 400
+    session.pop("oauth_state", None)
+    code_verifier = session.pop("code_verifier", None)
+    if not request.args.get("code") or request.args.get("error"):
+        return "Google 沒有完成授權，請回首頁重新登入。", 400
     redirect_uri = url_for("auth_callback", _external=True)
     user_info = complete_google_login(redirect_uri, request.url, state, code_verifier)
     session["user"] = user_info
@@ -113,7 +127,9 @@ def api_task_deploy(run_id):
         "api_web_callback", user_id=user["user_id"], run_id=run_id, secret="__SECRET__", _external=True
     )
     try:
-        start_async_build(user["user_id"], run_id, data.get("fileTitle", ""), callback_template)
+        start_async_build(user["user_id"], run_id, data.get("fileTitle", ""), callback_template,
+                          accepted_unsupported=data.get("acceptedUnsupported") is True,
+                          reviewed=data.get("reviewed") is True, review_id=data.get("reviewId"))
         return jsonify({"ok": True})
     except Exception as e:
         return jsonify({"error": str(e)}), 400

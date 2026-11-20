@@ -556,6 +556,37 @@ def post_build_chat(directory, state, args):
     print("\n提問回復\n" + result["answer"].strip(), flush=True)
 
 
+def generate_build_config(client, state, save, capability):
+    mode = state["mode"]
+    schema = schema_for_mode(mode)
+    generation_capability = capability + ("\n" + SPLIT if mode != "quick" else "")
+    prompt = SYSTEM + "\n" + GENERATOR + "\n" + generation_capability + "\n欄位用途\n" + keyword_guide(schema)
+    messages = [("user", json.dumps({
+        "mode": mode, "使用者原話": state["userTurns"], "已確認方案": state["approvedPlan"],
+        "使用者已接受不實作的限制": state.get("acceptedUnsupported", []),
+        **({"核准的統計清單": state["approvedStatistics"]} if "approvedStatistics" in state else {}),
+        **({"已核准的邀請信": state["approvedInvitation"]} if "approvedInvitation" in state else {}),
+        **({"原核准方案（僅供比對）": state["priorApprovedPlan"]} if "priorApprovedPlan" in state else {}),
+    }, ensure_ascii=False))]
+    state["config"] = validated_response(
+        client, "config", prompt, messages, schema,
+        lambda value: validate_config(
+            value, mode, state.get("approvedStatistics"), state.get("approvedInvitation")
+        ), state, save,
+    )
+    save()
+
+
+def require_approved_invitation(state):
+    if state["mode"] != "quick":
+        approved = state.get("approvedInvitation")
+        configured = state["config"]["workflow"].get("invitation", {})
+        if (not approved or approved != state.get("confirmedInvitation")
+                or configured.get("recipientOverrides", []) != approved.get("recipientOverrides", [])
+                or any(configured.get(key) != value for key, value in approved.items())):
+            raise ValueError("信件內容尚未確認。請輸入要調整或核對信件的需求，按「送出回覆或提問」接續原方案。")
+
+
 def run_session(directory, args):
     state_path = directory / "session.json"
     state = parse_json(state_path.read_text(encoding="utf-8"))
@@ -574,31 +605,10 @@ def run_session(directory, args):
         capability = f"已選定 {mode}（{label}）。{description}"
         if not plan_interactively(client, state, save, capability, resuming=bool(args.resume), gui=args.gui):
             return
-        schema = schema_for_mode(mode)
-        generation_capability = capability + ("\n" + SPLIT if mode != "quick" else "")
-        prompt = SYSTEM + "\n" + GENERATOR + "\n" + generation_capability + "\n欄位用途\n" + keyword_guide(schema)
-        messages = [("user", json.dumps({
-            "mode": mode, "使用者原話": state["userTurns"], "已確認方案": state["approvedPlan"],
-            "使用者已接受不實作的限制": state.get("acceptedUnsupported", []),
-            **({"核准的統計清單": state["approvedStatistics"]} if "approvedStatistics" in state else {}),
-            **({"已核准的邀請信": state["approvedInvitation"]} if "approvedInvitation" in state else {}),
-            **({"原核准方案（僅供比對）": state["priorApprovedPlan"]} if "priorApprovedPlan" in state else {}),
-        }, ensure_ascii=False))]
-        state["config"] = validated_response(
-            client, "config", prompt, messages, schema,
-            lambda value: validate_config(
-                value, mode, state.get("approvedStatistics"), state.get("approvedInvitation")
-            ), state, save,
-        )
-        save()
+        generate_build_config(client, state, save, capability)
     cloud_action = args.deploy_web or args.create_script_project or args.deploy
-    if mode != "quick" and ("artifact" not in state or cloud_action):
-        approved = state.get("approvedInvitation")
-        configured = state["config"]["workflow"].get("invitation", {})
-        if (not approved or approved != state.get("confirmedInvitation")
-                or configured.get("recipientOverrides", []) != approved.get("recipientOverrides", [])
-                or any(configured.get(key) != value for key, value in approved.items())):
-            raise ValueError("信件內容尚未確認。請輸入要調整或核對信件的需求，按「送出回覆或提問」接續原方案。")
+    if "artifact" not in state or cloud_action:
+        require_approved_invitation(state)
     if "artifact" not in state:
         artifact = build_project(state["config"], output_root=directory)
         state["artifact"] = artifact.name

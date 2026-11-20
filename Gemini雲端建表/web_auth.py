@@ -1,6 +1,7 @@
 import json
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from google.auth.transport.requests import Request as GoogleAuthRequest
@@ -16,12 +17,28 @@ WEB_CLIENT_FILE = HERE / "oauth-web.json"
 TOKEN_DIR = HERE / "tokens"
 WEB_SCOPES = MANAGEMENT_SCOPES + SCRIPT_SCOPES + ["openid"]  
 
-def _build_flow(redirect_uri: str, state: str = None) -> Flow:
+def _read_web_client_config():
     if not WEB_CLIENT_FILE.is_file():
         raise FileNotFoundError("找不到 oauth-web.json，請確認已放入專案根目錄")
-    client_config = json.loads(WEB_CLIENT_FILE.read_text(encoding="utf-8-sig"))
+    return json.loads(WEB_CLIENT_FILE.read_text(encoding="utf-8-sig"))
+
+
+def configured_local_callback(redirect_uri: str) -> str:
+    uri = urlsplit(redirect_uri)
+    if uri.scheme != "https" or uri.hostname not in ("localhost", "127.0.0.1"):
+        return redirect_uri
+    registered = _read_web_client_config().get("web", {}).get("redirect_uris", [])
+    if redirect_uri in registered:
+        return redirect_uri
+    alias = "localhost" if uri.hostname == "127.0.0.1" else "127.0.0.1"
+    port = f":{uri.port}" if uri.port is not None else ""
+    candidate = urlunsplit(uri._replace(netloc=alias + port))
+    return candidate if candidate in registered else redirect_uri
+
+
+def _build_flow(redirect_uri: str, state: str = None) -> Flow:
     return Flow.from_client_config(
-        client_config,
+        _read_web_client_config(),
         scopes=WEB_SCOPES,
         state=state,
         redirect_uri=redirect_uri,

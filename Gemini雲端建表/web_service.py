@@ -3,37 +3,35 @@ import secrets
 import shutil
 import threading
 from datetime import datetime, timedelta, timezone
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
-from jsonschema import Draft202012Validator
-
 from gemini import Client
 from main import ( 
-    GENERATOR,
     MODE_GUIDANCE,
     MODES,
     PLANNER,
-    PLANNING_SCHEMA,
+    planning_schema_for_mode,
+    INVITATION_PLANNING,
     SPLIT,
-    SYSTEM,
     WORKFLOW_KNOWLEDGE,
     build_project,
     checked_plan,
+    generate_build_config,
     google_error_message,
-    keyword_guide,
+    require_approved_invitation,
     parse_json,
     read_key,
-    schema_for_mode,
     session_lock,
-    validate_config,
     validated_response,
     write_state,
 )
-from cloud import GoogleAPIError, provision_project, publish 
+from cloud import GoogleAPIError, provision_project, publish, validate_web_callback
 from 簡易入口 import clickable_google_url, deployment_review, local_usage_guide
+from invitation_review import format_invitation_review
 from web_auth import get_user_authorization
 
 HERE = Path(__file__).resolve().parent
@@ -92,12 +90,7 @@ def create_task(user_id: str, mode: str, request_text: str) -> dict:
     write_state(directory / "session.json", state)
     #return run_planning_turn(user_id, run_id)
     
-    try:
-        return run_planning_turn(user_id, run_id)
-    except Exception:
-        # API 額度用盡或失敗時，直接清除剛建立的半成品資料夾，不保留殘缺資料
-        shutil.rmtree(directory, ignore_errors=True)
-        raise
+    return run_planning_turn(user_id, run_id)
 
 
 def reply_task(user_id: str, run_id: str, message: str) -> dict:
@@ -106,24 +99,41 @@ def reply_task(user_id: str, run_id: str, message: str) -> dict:
         raise ValueError("回覆內容不可空白")
     directory = get_task_dir(user_id, run_id)
     state_path = directory / "session.json"
-    with session_lock(directory):  
-        state = parse_json(state_path.read_text(encoding="utf-8"))
+    with session_lock(directory):
+        backup_text = state_path.read_text(encoding="utf-8")
+        state = parse_json(backup_text)
+        progress_path = directory / "web-progress.json"
+        if progress_path.is_file() and parse_json(progress_path.read_text(encoding="utf-8")).get("status") == "running":
+            raise ValueError("目前正在準備建表，請等候完成後再修改。")
+        if state.get("provisionedProject") or state.get("cloud") or state.get("webCallbackSecret"):
+            raise ValueError("此任務已確認建表，請先完成目前任務。建表後修改尚待接入網站。")
+        if message == "確認信件" and state["mode"] != "quick":
+            invitation = (state.get("draft") or {}).get("invitation")
+            if not invitation:
+                raise ValueError("尚無可確認的邀請信，請先補充需求並產生方案。")
+            state["confirmedInvitation"] = invitation
+            write_state(state_path, state)
+            return format_task_response(directory, state)
         state["userTurns"].append(message)
         write_state(state_path, state)
-    #return run_planning_turn(user_id, run_id)
-    
-    try:
-        return run_planning_turn(user_id, run_id)
-    except Exception:
-        # 若追問時 API 額度到達上限，還原回上一次成功的狀態，不儲存本次失敗對話
-        state_path.write_text(backup_text, encoding="utf-8")
-        raise
+        try:
+            run_planning_turn(user_id, run_id, locked=True)
+            state = parse_json(state_path.read_text(encoding="utf-8"))
+            for key in ("approvedPlan", "approvedStatistics", "approvedInvitation", "acceptedUnsupported", "config", "artifact"):
+                state.pop(key, None)
+            write_state(state_path, state)
+            _set_progress(directory, "draft", "")
+            return format_task_response(directory, state)
+        except Exception:
+            # 保留呼叫紀錄，將任務還原到本次回覆前，讓使用者重試。
+            write_state(state_path, parse_json(backup_text))
+            raise
 
 
-def run_planning_turn(user_id: str, run_id: str) -> dict:
+def run_planning_turn(user_id: str, run_id: str, *, locked=False) -> dict:
     directory = get_task_dir(user_id, run_id)
     state_path = directory / "session.json"
-    with session_lock(directory):
+    with nullcontext() if locked else session_lock(directory):
         state = parse_json(state_path.read_text(encoding="utf-8"))
         mode = state["mode"]
         label, description = MODES[mode] 
@@ -139,16 +149,22 @@ def run_planning_turn(user_id: str, run_id: str) -> dict:
             "上次方案（保留未變更設定，避免重複建議）": state.get("draft"),
         }, ensure_ascii=False))]
 
+        schema = planning_schema_for_mode(mode)
+        prompt = "\n".join((PLANNER, capability, MODE_GUIDANCE, SPLIT, WORKFLOW_KNOWLEDGE))
+        if mode != "quick":
+            prompt += "\n" + INVITATION_PLANNING
         state["draft"] = validated_response( 
             client,
             "planning",
-            "\n".join((PLANNER, capability, MODE_GUIDANCE, SPLIT, WORKFLOW_KNOWLEDGE)), 
+            prompt,
             messages,
-            PLANNING_SCHEMA, 
-            checked_plan,  
+            schema,
+            lambda value: checked_plan(value, schema),
             state,
             save,
         )
+        if state["draft"].get("invitation") != state.get("confirmedInvitation"):
+            state.pop("confirmedInvitation", None)
         state["planTurn"] = len(state["userTurns"])
         state.setdefault("planHistory", []).append(state["draft"])
         save()
@@ -158,6 +174,7 @@ def run_planning_turn(user_id: str, run_id: str) -> dict:
 def format_task_response(directory: Path, state: dict) -> dict:
     progress_file = directory / "web-progress.json"
     progress = parse_json(progress_file.read_text(encoding="utf-8")) if progress_file.is_file() else {}
+    progress.pop("secret", None)
     receipt_file = directory / "web-completion.json"
     completion = parse_json(receipt_file.read_text(encoding="utf-8")) if receipt_file.is_file() else None
     stamp = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H%M%S")
@@ -168,10 +185,16 @@ def format_task_response(directory: Path, state: dict) -> dict:
         "mode": state["mode"],
         "userTurns": state["userTurns"],
         "draft": state.get("draft"),
+        "invitationReview": format_invitation_review(state["draft"]["invitation"])
+            if (state.get("draft") or {}).get("invitation") else "",
+        "invitationConfirmed": bool(state.get("confirmedInvitation")) and
+            state["confirmedInvitation"] == (state.get("draft") or {}).get("invitation"),
         "defaultTitle": state.get("fileTitle") or default_title,
         "progress": progress,
         "completion": completion,
-        "reviewText": deployment_review(state["config"]) if state.get("config") else None, 
+        "reviewText": deployment_review(state["config"]) if state.get("config") else None,
+        "reviewId": state.get("artifact"),
+        "canRevise": not any(state.get(key) for key in ("cloud", "provisionedProject", "webCallbackSecret")),
     }
 
 
@@ -180,28 +203,52 @@ def _set_progress(directory: Path, status: str, message: str, **extra):
     write_state(directory / "web-progress.json", payload)
 
 
-def start_async_build(user_id: str, run_id: str, file_title: str, callback_url_template: str):
-    """背景執行：確認方案 -> 產生 Code.gs -> 建立 Apps Script -> 部署 Web App"""
-    if not shutil.which("node"): 
+def start_async_build(user_id, run_id, file_title, callback_url_template, *,
+                      accepted_unsupported=False, reviewed=False, review_id=None):
+    """Prepare a reviewable build, or deploy the exact artifact the user reviewed."""
+    if not shutil.which("node"):
         raise ValueError("伺服器環境缺少 Node.js，無法驗證與生成 Apps Script")
 
     directory = get_task_dir(user_id, run_id)
     state_path = directory / "session.json"
-    state = parse_json(state_path.read_text(encoding="utf-8"))
-    draft = state.get("draft") or {}
-    if not draft:
-        raise ValueError("此任務尚未成功產生 AI 規劃方案（可能先前因連線或額度中斷），請先送出需求產生方案，或建立新任務。")
-    if draft.get("questions"):
-        raise ValueError("請先回答方案中列出的問題，再確認建表")
+    with session_lock(directory):
+        state = parse_json(state_path.read_text(encoding="utf-8"))
+        draft = state.get("draft") or {}
+        if not draft or draft.get("questions"):
+            raise ValueError("請先產生方案並回答尚未確認的問題。")
+        if state["mode"] != "quick" and (
+            not draft.get("invitation") or draft["invitation"] != state.get("confirmedInvitation")
+        ):
+            raise ValueError("請先核對並確認目前版本的邀請信。")
+        progress_path = directory / "web-progress.json"
+        progress = parse_json(progress_path.read_text(encoding="utf-8")) if progress_path.is_file() else {}
+        if progress.get("status") in ("running", "awaiting_auth", "completed"):
+            raise ValueError("此任務已開始建表，請查看目前進度。")
 
-    title = file_title.strip()
-    if not title or len(title) > 160 or any(ord(c) < 32 for c in title):
-        raise ValueError("檔名須為 1～160 字，不可含控制字元")
-
-    # 先取得並刷新使用者 Token，避免進背景執行緒後才發現過期
-    authorization = get_user_authorization(user_id)
-    callback_secret = secrets.token_urlsafe(24)
-    _set_progress(directory, "running", "正在確認方案並生成程式碼...", secret=callback_secret)
+        if reviewed:
+            if not review_id or state.get("artifact") != review_id or not state.get("config"):
+                raise ValueError("建表設定尚未產生或已有更新，請重新核對。")
+            require_approved_invitation(state)
+            title = file_title.strip()
+            if not title or len(title) > 160 or any(ord(char) < 32 for char in title):
+                raise ValueError("檔名須為 1～160 字，不可含控制字元")
+            if state.get("fileTitle") and state["fileTitle"] != title:
+                raise ValueError("部署已開始，請沿用此任務的檔名。")
+            if (state.get("cloud") or {}).get("webAppUrl") and not state.get("webCallbackSecret"):
+                raise ValueError("此舊版部署沒有網站完成通知設定，請建立新任務。")
+            callback_secret = state.get("webCallbackSecret") or secrets.token_urlsafe(24)
+            callback_url = callback_url_template.replace("__SECRET__", callback_secret)
+            validate_web_callback(callback_url)
+            authorization = get_user_authorization(user_id)
+            state["webCallbackSecret"] = callback_secret
+            state["fileTitle"] = title
+        else:
+            if draft.get("unsupported") and not accepted_unsupported:
+                raise ValueError("請先確認是否接受方案列出的限制。")
+            if state.get("webCallbackSecret") or state.get("provisionedProject") or state.get("cloud"):
+                raise ValueError("此任務已開始部署，請使用原設定重試。")
+        write_state(state_path, state)
+        _set_progress(directory, "running", "正在部署 Apps Script…" if reviewed else "正在準備建表設定…")
 
     def worker():
         try:
@@ -210,40 +257,25 @@ def start_async_build(user_id: str, run_id: str, file_title: str, callback_url_t
                 def save():
                     write_state(state_path, st)
 
-                st["fileTitle"] = title
-                if "approvedPlan" not in st:
-                    st["approvedPlan"] = st["draft"]["plan"]
-                    st["approvedStatistics"] = st["draft"]["statistics"]
-                    st["acceptedUnsupported"] = list(st["draft"]["unsupported"])
-                    save()
-
-                if "config" not in st:
-                    _set_progress(directory, "running", "AI 正在轉換正式建表規格...", secret=callback_secret)
-                    client = Client(_api_key(), directory / "calls")
-                    mode = st["mode"]
-                    label, description = MODES[mode]
-                    capability = f"已選定 {mode}（{label}）。{description}"
-                    schema = schema_for_mode(mode) 
-                    gen_cap = capability + ("\n" + SPLIT if mode != "quick" else "")
-                    prompt = SYSTEM + "\n" + GENERATOR + "\n" + gen_cap + "\n欄位用途\n" + keyword_guide(schema)  
-                    messages = [("user", json.dumps({
-                        "mode": mode,
-                        "使用者原話": st["userTurns"],
-                        "已確認方案": st["approvedPlan"],
-                        "使用者已接受不實作的限制": st.get("acceptedUnsupported", []),
-                        "核准的統計清單": st["approvedStatistics"],
-                    }, ensure_ascii=False))]
-                    st["config"] = validated_response(
-                        client, "config", prompt, messages, schema,
-                        lambda v: validate_config(v, mode, st.get("approvedStatistics")), st, save 
-                    )
-                    save()
-
-                if "artifact" not in st:
-                    _set_progress(directory, "running", "正在打包 Apps Script 專案...", secret=callback_secret)
-                    artifact = build_project(st["config"], output_root=directory)
-                    st["artifact"] = artifact.name
-                    save()
+                if not reviewed:
+                    if "config" not in st:
+                        st["approvedPlan"] = st["draft"]["plan"]
+                        if st["mode"] != "quick":
+                            st["approvedInvitation"] = st["confirmedInvitation"]
+                        st["approvedStatistics"] = st["draft"]["statistics"]
+                        st["acceptedUnsupported"] = list(st["draft"]["unsupported"])
+                        save()
+                        label, description = MODES[st["mode"]]
+                        capability = f"已選定 {st['mode']}（{label}）。{description}"
+                        client = Client(_api_key(), directory / "calls")
+                        generate_build_config(client, st, save, capability)
+                    require_approved_invitation(st)
+                    if "artifact" not in st:
+                        artifact = build_project(st["config"], output_root=directory)
+                        st["artifact"] = artifact.name
+                        save()
+                    _set_progress(directory, "review", "請核對實際建表設定，再確認檔名與部署。")
+                    return
 
                 artifact = directory / st["artifact"]
                 existing = st.get("cloud") or {}
@@ -255,11 +287,10 @@ def start_async_build(user_id: str, run_id: str, file_title: str, callback_url_t
                     _set_progress(directory, "running", "正在上傳程式並部署 Web App...", secret=callback_secret)
                     existing = publish( 
                         artifact, st, save, script_id, "MYSELF",
-                        browser_init=True, authorization=authorization
+                        browser_init=True, authorization=authorization, web_callback=callback_url
                     )
 
-                callback_url = callback_url_template.replace("__SECRET__", callback_secret)
-                launch_url = existing["webAppUrl"] + "?" + urlencode({"localCallback": callback_url}) 
+                launch_url = existing["webAppUrl"] + "?" + urlencode({"localCallback": callback_url})
                 _set_progress(
                     directory,
                     "awaiting_auth",

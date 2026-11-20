@@ -10,6 +10,8 @@
 
 [第二階段工作分配](https://github.com/oihdjfvkb/ml-final-project/issues/7) 的交付期限為 **11/26（四）23:59**。本階段進行本機 AI 與手動建表對照、跨模式測試、使用者試用及網頁整合。**請直接在 Issue #7 留言附上成果檔案或連結，並在同一張 Issue 回報問題與卡點。**
 
+網頁整合目前在 `web-integration` 分支，已能透過 HTTPS 網址登入。第二階段接續驗收不同 Google 帳號的任務隔離、建表結果及 Drive 檔案歸屬。[網頁與本機版操作說明](./Gemini雲端建表/README.md)
+
 ## 分工與交付
 
 1. 每項工作開一張 Issue，寫明負責人、期限、交付物和完成條件。遇到卡點或需要交接時，在同一張 Issue 更新。
@@ -22,7 +24,7 @@
 | --- | --- |
 | `docs/research/` | 候選題目、需求查證與公開資料來源 |
 | `docs/ai-log/` | 具代表性的 AI 協作案例，含 Prompt、採納或修改理由及驗證結果 |
-| `Gemini雲端建表/` | 本機版 AI 試算表助手程式碼與[安裝及執行說明](./Gemini雲端建表/README.md) |
+| `Gemini雲端建表/` | AI 試算表助手程式碼與[安裝及執行說明](./Gemini雲端建表/README.md) |
 | `examples/` | 可公開的測試資料、操作範例與預期結果 |
 | `slides/` | 提案與期末發表簡報 |
 

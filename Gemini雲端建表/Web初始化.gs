@@ -4,7 +4,9 @@ function doGet(event) {
   if (params.action === 'revisionCleanup') return revisionCleanupPage_();
   if (params.action) return masterActionPage_(params);
   const callback = String(params.localCallback || '');
-  const callbackJson = JSON.stringify(/^http:\/\/127\.0\.0\.1:\d{1,5}\/[A-Za-z0-9_-]{32,100}$/.test(callback) ? callback : '')
+  const allowedCallback = /^http:\/\/127\.0\.0\.1:\d{1,5}\/[A-Za-z0-9_-]{32,100}$/.test(callback) ||
+    (typeof EXPECTED_WEB_CALLBACK !== 'undefined' && EXPECTED_WEB_CALLBACK && callback === EXPECTED_WEB_CALLBACK);
+  const callbackJson = JSON.stringify(allowedCallback ? callback : '')
     .replace(/</g, '\\u003c');
   return HtmlService.createHtmlOutput(`
     <meta charset="utf-8">

@@ -8,3 +8,6 @@ __pycache__/
 .env.*
 client_secret*.json
 oauth-client*.json
+oauth-web.json
+tokens/
+.local-https/

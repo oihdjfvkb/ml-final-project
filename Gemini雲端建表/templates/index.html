@@ -15,6 +15,7 @@
 
     /* 按鈕樣式：緊湊化 */
     .btn { background: var(--primary); color: #fff; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 0.9rem; text-decoration: none; display: inline-block; }
+    [hidden] { display: none !important; }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-outline { background: transparent; color: var(--primary); border: 1px solid var(--primary); }
     .btn-success { background: #16a34a; }
@@ -94,11 +95,34 @@
       <h3>2. 方案確認與雲端建表</h3>
       <div id="planArea" style="white-space:pre-wrap; line-height:1.6; color:#374151;">尚未產生規劃方案。</div>
       <div id="questionArea"></div>
+      <div id="changesArea"></div>
+      <div id="suggestionsArea"></div>
+      <div id="limitationsArea"></div>
+      <section id="invitationBox" hidden>
+        <h4>建表前核對邀請信</h4>
+        <pre id="invitationArea" style="white-space:pre-wrap; overflow-wrap:anywhere;"></pre>
+        <p id="invitationStatus" role="status"></p>
+        <button class="btn btn-outline" id="btnEditMail" onclick="openMailEdit()">修改信件</button>
+        <button class="btn btn-outline" id="btnConfirmMail" onclick="confirmMail()">確認信件</button>
+        <div id="mailEditBox" hidden>
+          <label for="mailEditInput">想修改哪些內容？例如：主旨加上截止日期，或指定某位填寫者的稱呼。</label>
+          <textarea id="mailEditInput" rows="3"></textarea>
+          <button class="btn" id="btnSubmitMailEdit" onclick="submitMailEdit()">送出信件修改</button>
+          <button class="btn btn-outline" onclick="closeMailEdit()">返回預覽</button>
+        </div>
+      </section>
 
       <div id="deployBox" style="margin-top:16px; border-top:1px solid var(--border); padding-top:14px;">
-        <label>確認試算表檔名</label>
-        <input type="text" id="fileTitleInput" />
-        <button class="btn btn-success" id="btnDeploy" onclick="deployTask()">確認方案並開始建表</button>
+        <button class="btn btn-success" id="btnPrepare" onclick="prepareTask()" disabled>確認方案並產生建表設定</button>
+        <section id="reviewBox" hidden>
+          <h4>核對實際建表設定</h4>
+          <pre id="reviewText" style="white-space:pre-wrap; overflow-wrap:anywhere;"></pre>
+          <p id="reviewHint">要調整設定，請回到需求區補充，或按「修改信件」。</p>
+          <label><input type="checkbox" id="reviewedInput" onchange="updateActions()" /> 我已核對建表設定<span id="reviewMailLabel">、信件主旨及內文</span></label>
+          <label for="fileTitleInput">確認試算表檔名</label>
+          <input type="text" id="fileTitleInput" maxlength="160" />
+          <button class="btn btn-success" id="btnDeploy" onclick="deployTask()" disabled>確認並開始部署</button>
+        </section>
       </div>
 
       <div id="statusBox" style="margin-top:14px;"></div>
@@ -108,6 +132,9 @@
 <script>
 let currentRunId = null;
 let pollTimer = null;
+let currentTask = null;
+let busy = false;
+const byId = id => document.getElementById(id);
 
 async function refreshTaskList() {
   const res = await fetch('/api/tasks');
@@ -124,96 +151,216 @@ async function refreshTaskList() {
 }
 
 async function loadTask(runId) {
-  if (!runId) { currentRunId = null; return; }
-  const res = await fetch(`/api/tasks/${runId}`);
+  if (busy) return;
+  stopPolling();
+  if (!runId) { renderState(null); return; }
+  try {
+    const data = await requestTask(`/api/tasks/${runId}`);
+    renderState(data);
+    if (['running', 'awaiting_auth'].includes(data.progress?.status)) startPolling();
+  } catch (error) {
+    alert(error.message);
+  }
+}
+
+async function requestTask(url, body) {
+  const options = body === undefined ? undefined : {
+    method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+  };
+  const res = await fetch(url, options);
   const data = await res.json();
-  if (data.error) return alert(data.error);
-  renderState(data);
+  if (!res.ok || data.error) throw new Error(data.error || '網站操作未完成，請再試一次。');
+  return data;
 }
 
 async function startTask() {
-  const text = document.getElementById('promptInput').value.trim();
+  if (busy) return;
+  const input = byId('promptInput');
+  const text = input.value.trim();
   if (!text) return alert('請先輸入需求');
-  setLoading(true, 'AI 正在規劃方案...');
-  const res = await fetch('/api/tasks', {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ mode: document.getElementById('modeSelect').value, request: text })
-  });
-  const data = await res.json();
-  setLoading(false);
-  if (data.error) return alert(data.error);
-  document.getElementById('promptInput').value = '';
-  renderState(data);
-  refreshTaskList();
+  setLoading(true, 'AI 正在規劃方案…');
+  try {
+    const data = await requestTask('/api/tasks', {mode: byId('modeSelect').value, request: text});
+    stopPolling();
+    if (input.value.trim() === text) input.value = '';
+    renderState(data);
+    await refreshTaskList();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function sendReply(message, waitingText) {
+  if (busy || !currentRunId) return false;
+  setLoading(true, waitingText);
+  try {
+    renderState(await requestTask(`/api/tasks/${currentRunId}/reply`, {message}));
+    return true;
+  } catch (error) {
+    alert(error.message);
+    return false;
+  } finally {
+    setLoading(false);
+  }
 }
 
 async function replyTask() {
-  const text = document.getElementById('promptInput').value.trim();
-  if (!text || !currentRunId) return;
-  setLoading(true, 'AI 正在更新方案...');
-  const res = await fetch(`/api/tasks/${currentRunId}/reply`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ message: text })
-  });
-  const data = await res.json();
-  setLoading(false);
-  if (data.error) return alert(data.error);
-  document.getElementById('promptInput').value = '';
-  renderState(data);
+  const input = byId('promptInput');
+  const text = input.value.trim();
+  if (text && await sendReply(text, 'AI 正在更新方案…') && input.value.trim() === text) input.value = '';
+}
+
+function openMailEdit() {
+  byId('mailEditBox').hidden = false;
+  byId('mailEditInput').focus();
+  updateActions();
+}
+
+function closeMailEdit() {
+  byId('mailEditBox').hidden = true;
+  updateActions();
+}
+
+async function submitMailEdit() {
+  const input = byId('mailEditInput');
+  const text = input.value.trim();
+  if (!text) return alert('請描述想修改的信件內容。');
+  if (await sendReply('請修改邀請信：' + text, 'AI 正在更新邀請信…')) {
+    if (input.value.trim() === text) input.value = '';
+    closeMailEdit();
+  }
+}
+
+async function confirmMail() {
+  await sendReply('確認信件', '正在保存確認…');
+}
+
+async function prepareTask() {
+  if (byId('btnPrepare').disabled) return;
+  const unsupported = currentTask.draft.unsupported || [];
+  if (unsupported.length && !confirm('是否接受以下限制？\n\n' + unsupported.join('\n'))) return;
+  await requestBuild({acceptedUnsupported: true}, '正在產生建表設定…');
 }
 
 async function deployTask() {
-  if (!currentRunId) return;
-  const title = document.getElementById('fileTitleInput').value.trim();
-  setLoading(true, '正在啟動部署...');
-  const res = await fetch(`/api/tasks/${currentRunId}/deploy`, {
-    method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({ fileTitle: title })
-  });
-  const data = await res.json();
-  setLoading(false);
-  if (data.error) return alert(data.error);
-  startPolling();
+  if (byId('btnDeploy').disabled) return;
+  const title = byId('fileTitleInput').value.trim();
+  if (!title) return alert('請輸入試算表檔名。');
+  await requestBuild({fileTitle: title, reviewed: true, reviewId: currentTask.reviewId}, '正在啟動部署…');
+}
+
+async function requestBuild(body, message) {
+  setLoading(true, message);
+  try {
+    const runId = currentRunId;
+    await requestTask(`/api/tasks/${runId}/deploy`, body);
+    currentTask.progress = {status: 'running', message};
+    startPolling();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
+function stopPolling() {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = null;
 }
 
 function startPolling() {
-  if (pollTimer) clearInterval(pollTimer);
+  stopPolling();
+  const runId = currentRunId;
+  let checking = false;
   pollTimer = setInterval(async () => {
-    if (!currentRunId) return;
-    const res = await fetch(`/api/tasks/${currentRunId}`);
-    const data = await res.json();
-    renderProgress(data);
-    if (data.completion || (data.progress && data.progress.status === 'error')) {
-      clearInterval(pollTimer);
-      refreshTaskList();
+    if (checking || busy) return;
+    checking = true;
+    try {
+      const data = await requestTask(`/api/tasks/${runId}`);
+      if (currentRunId !== runId || busy) return;
+      renderState(data);
+      if (data.completion || !['running', 'awaiting_auth'].includes(data.progress?.status)) {
+        stopPolling();
+        await refreshTaskList();
+      }
+    } catch (error) {
+      if (currentRunId === runId) {
+        stopPolling();
+        byId('statusBox').textContent = '無法讀取進度，請從歷史任務重新開啟。' + error.message;
+      }
+    } finally {
+      checking = false;
     }
-  }, 2000);
+  }, 1500);
+}
+
+function escapeHtml(value) {
+  const element = document.createElement('span');
+  element.textContent = String(value == null ? '' : value);
+  return element.innerHTML;
+}
+
+function fillPlanNotes(id, label, items) {
+  const area = byId(id);
+  area.textContent = items.length ? label + '\n• ' + items.join('\n• ') : '';
+  area.className = items.length ? 'alert' : '';
 }
 
 function renderState(data) {
-  currentRunId = data.runId;
-  document.getElementById('modeSelect').value = data.mode;
-  document.getElementById('btnReply').disabled = false;
-
-  const log = document.getElementById('chatLog');
-  log.innerHTML = data.userTurns.map((t, i) => `<div class="msg-user">你：${t}</div>`).join('');
-  if (data.draft && data.draft.answer) {
-    log.innerHTML += `<div>AI 回覆：${data.draft.answer}</div>`;
+  const differentTask = currentRunId !== (data?.runId || null);
+  const differentReview = currentTask?.reviewId !== data?.reviewId;
+  currentRunId = data?.runId || null;
+  currentTask = data;
+  const draft = data?.draft;
+  if (differentTask) {
+    byId('mailEditInput').value = '';
+    byId('mailEditBox').hidden = true;
   }
-
-  if (data.draft) {
-    document.getElementById('planArea').textContent = data.draft.plan;
-    const qArea = document.getElementById('questionArea');
-    qArea.innerHTML = '';
-    if (data.draft.questions && data.draft.questions.length > 0) {
-      qArea.innerHTML = `<div class="alert"><strong>請先回答以下問題：</strong>\n- ${data.draft.questions.join('\n- ')}</div>`;
-      document.getElementById('btnDeploy').disabled = true;
-    } else {
-      document.getElementById('btnDeploy').disabled = false;
-      document.getElementById('fileTitleInput').value = data.defaultTitle;
-    }
+  if (differentTask || differentReview) {
+    byId('reviewedInput').checked = false;
+    byId('fileTitleInput').value = data?.defaultTitle || '';
   }
-  renderProgress(data);
+  byId('fileTitleInput').readOnly = data?.canRevise === false;
+  if (data) byId('modeSelect').value = data.mode;
+  const log = byId('chatLog');
+  log.innerHTML = (data?.userTurns || []).map(text => `<div class="msg-user">你：${escapeHtml(text)}</div>`).join('');
+  if (draft?.answer) log.innerHTML += `<div>AI 回覆：${escapeHtml(draft.answer)}</div>`;
+  if (!data) log.textContent = '請在下方輸入想建立的試算表需求…';
+  byId('planArea').textContent = draft?.plan || '尚未產生規劃方案。';
+  fillPlanNotes('questionArea', '想請你確認的問題', draft?.questions || []);
+  fillPlanNotes('changesArea', '方案更新', draft?.changes?.trim() ? [draft.changes] : []);
+  fillPlanNotes('suggestionsArea', '可選改善（預設不套用）', draft?.suggestions || []);
+  fillPlanNotes('limitationsArea', '目前無法支援', draft?.unsupported || []);
+  byId('invitationBox').hidden = data?.mode === 'quick' || !data?.invitationReview;
+  byId('invitationArea').textContent = data?.invitationReview || '';
+  byId('invitationStatus').textContent = data?.invitationConfirmed ? '目前版本已確認。' : '請確認目前版本，修改後需重新確認。';
+  byId('reviewText').textContent = data?.reviewText || '';
+  byId('reviewMailLabel').hidden = data?.mode === 'quick';
+  byId('reviewHint').hidden = data?.canRevise === false;
+  updateActions();
+  renderProgress(data || {});
+}
+
+function updateActions() {
+  const data = currentTask;
+  const active = ['running', 'awaiting_auth', 'completed'].includes(data?.progress?.status) || Boolean(data?.completion);
+  const editable = Boolean(data && data.canRevise !== false && !active);
+  const editingMail = !byId('mailEditBox').hidden;
+  const ready = Boolean(data?.draft && !data.draft.questions?.length && (data.mode === 'quick' || data.invitationConfirmed));
+  const hasReview = Boolean(data?.reviewId && data.reviewText);
+  byId('historySelect').disabled = busy;
+  byId('btnStart').disabled = busy;
+  byId('btnReply').disabled = busy || !editable;
+  byId('btnEditMail').disabled = busy || !editable;
+  byId('btnConfirmMail').hidden = !editable || data?.invitationConfirmed;
+  byId('btnConfirmMail').disabled = busy || editingMail;
+  byId('btnSubmitMailEdit').disabled = busy || !editable;
+  byId('btnPrepare').hidden = hasReview || data?.canRevise === false;
+  byId('btnPrepare').disabled = busy || !editable || !ready || editingMail;
+  byId('reviewBox').hidden = !hasReview || active;
+  byId('btnDeploy').disabled = busy || active || !hasReview || !ready || editingMail || !byId('reviewedInput').checked;
 }
 
 function renderProgress(data) {
@@ -221,27 +368,27 @@ function renderProgress(data) {
   if (data.completion) {
     box.innerHTML = `<div class="alert alert-ok"><strong>🎉 建表完成！</strong><br><br>
       <a href="${data.completion.masterUrl}" target="_blank" class="btn btn-success">開啟 Google 試算表總表</a>
-      <pre style="white-space:pre-wrap; margin-top:12px;">${data.completion.guideText || ''}</pre></div>`;
+      <pre style="white-space:pre-wrap; margin-top:12px;">${escapeHtml(data.completion.guideText || '')}</pre></div>`;
     return;
   }
   const p = data.progress || {};
   if (p.status === 'running') {
-    box.innerHTML = `<div class="alert">⏳ ${p.message}</div>`;
+    box.innerHTML = `<div class="alert">⏳ ${escapeHtml(p.message)}</div>`;
   } else if (p.status === 'awaiting_auth') {
-    box.innerHTML = `<div class="alert"><strong>⚠️ 需要最後一步授權：</strong><br>${p.message}<br><br>
+    box.innerHTML = `<div class="alert"><strong>⚠️ 需要最後一步授權：</strong><br>${escapeHtml(p.message)}<br><br>
       <a href="${p.launchUrl}" target="_blank" class="btn">前往 Google 完成建表授權</a></div>`;
-    if (!pollTimer) startPolling();
   } else if (p.status === 'error') {
-    box.innerHTML = `<div class="alert alert-warn">❌ ${p.message}</div>`;
+    box.innerHTML = `<div class="alert alert-warn">❌ ${escapeHtml(p.message)}</div>`;
   } else {
     box.innerHTML = '';
   }
 }
 
 function setLoading(isLoading, msg = '') {
-  document.getElementById('btnStart').disabled = isLoading;
-  document.getElementById('btnReply').disabled = isLoading || !currentRunId;
-  if (isLoading) document.getElementById('statusBox').innerHTML = `<div class="alert">⏳ ${msg}</div>`;
+  busy = isLoading;
+  updateActions();
+  if (busy) byId('statusBox').textContent = msg;
+  else renderProgress(currentTask || {});
 }
 
 refreshTaskList();
