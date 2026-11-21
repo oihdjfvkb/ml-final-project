@@ -121,6 +121,7 @@ def local_usage_guide(config):
             lines.append("需要定時同步時，到「管理」啟用；同步暫存不等於正式送出。")
     if config.get("statistics"):
         lines.append("統計結果在總表的「統計」分頁。")
+    lines.append("建表完成後，可回建表助手用「送出回覆或提問」詢問操作方式。要調整時，輸入修改需求並確認規劃新版；網頁版也可按「重新修改」。確認新版方案後才另建表格，原表會保留，已填資料不會自動搬到新版。")
     return "\n".join(lines)
 
 

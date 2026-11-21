@@ -87,7 +87,9 @@
       <div style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn" id="btnStart" onclick="startTask()">開始新任務</button>
         <button class="btn btn-outline" id="btnReply" onclick="replyTask()" disabled>送出回覆或提問</button>
+        <button class="btn btn-outline" id="btnRevise" onclick="reviseTask()" hidden>重新修改</button>
       </div>
+      <p id="postBuildHint" hidden>可繼續詢問操作方式；要改表，請輸入修改內容後按「重新修改」。確認新版方案後才會另建表格，已填資料不會自動搬移。</p>
     </div>
 
     <!-- 右欄：方案預覽與雲端部署 -->
@@ -209,7 +211,36 @@ async function sendReply(message, waitingText) {
 async function replyTask() {
   const input = byId('promptInput');
   const text = input.value.trim();
-  if (text && await sendReply(text, 'AI 正在更新方案…') && input.value.trim() === text) input.value = '';
+  if (!text) return alert('請先輸入回覆或問題。');
+  const completed = currentTask?.canCreateRevision === true;
+  if (await sendReply(text, completed ? 'AI 正在回答問題…' : 'AI 正在更新方案…')) {
+    if (input.value.trim() === text) input.value = '';
+    const lastReply = currentTask?.postBuildChat?.at(-1);
+    if (currentTask?.canCreateRevision && lastReply?.revisionRequested === true) await reviseTask(text);
+  }
+}
+
+async function reviseTask(message = '') {
+  if (busy || !currentTask?.canCreateRevision) return;
+  const input = byId('promptInput');
+  const text = (message || input.value).trim();
+  if (!text) {
+    input.focus();
+    return alert('請先在輸入框描述想修改的內容，再按「重新修改」。');
+  }
+  if (!confirm('要沿用原需求和對話，規劃新版嗎？\n確認新版方案後才會另建表格，原表會保留，已填資料不會自動搬移。')) return;
+  setLoading(true, 'AI 正在規劃新版…');
+  try {
+    const data = await requestTask(`/api/tasks/${currentRunId}/revise`, {message: text});
+    stopPolling();
+    if (input.value.trim() === text) input.value = '';
+    renderState(data);
+    await refreshTaskList();
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    setLoading(false);
+  }
 }
 
 function openMailEdit() {
@@ -336,6 +367,10 @@ function renderState(data) {
   const log = byId('chatLog');
   log.innerHTML = (data?.userTurns || []).map(text => `<div class="msg-user">你：${escapeHtml(text)}</div>`).join('');
   if (draft?.answer) log.innerHTML += `<div>AI 回覆：${escapeHtml(draft.answer)}</div>`;
+  (data?.postBuildChat || []).forEach(turn => {
+    log.innerHTML += `<div class="msg-user">你：${escapeHtml(turn.user)}</div><div>AI 回覆：${escapeHtml(turn.answer)}</div>`;
+  });
+  log.scrollTop = log.scrollHeight;
   if (!data) log.textContent = '請在下方輸入想建立的試算表需求…';
   byId('planArea').textContent = draft?.plan || '尚未產生規劃方案。';
   fillPlanNotes('questionArea', '想請你確認的問題', draft?.questions || []);
@@ -361,7 +396,10 @@ function updateActions() {
   const hasReview = Boolean(data?.reviewId && data.reviewText);
   byId('historySelect').disabled = busy;
   byId('btnStart').disabled = busy;
-  byId('btnReply').disabled = busy || !editable;
+  byId('btnReply').disabled = busy || !(editable || (data?.canReply === true && data?.canCreateRevision === true));
+  byId('btnRevise').hidden = !data?.canCreateRevision;
+  byId('btnRevise').disabled = busy;
+  byId('postBuildHint').hidden = !data?.canCreateRevision;
   byId('btnEditMail').disabled = busy || !editable;
   byId('btnConfirmMail').hidden = !editable || data?.invitationConfirmed;
   byId('btnConfirmMail').disabled = busy || editingMail;

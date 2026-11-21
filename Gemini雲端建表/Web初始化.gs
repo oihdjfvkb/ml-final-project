@@ -16,9 +16,9 @@ function doGet(event) {
     <p id="waiting">請勿關閉此頁面。已等待 0 秒。</p>
     <a id="master" target="_blank" rel="noopener" hidden>開啟總表</a>
     <section id="completed" hidden>
-      <p>請先不要關閉此頁和本機視窗。開啟總表，確認欄位、分表及操作是否符合需求。</p>
+      <p>請先保留此頁和建表助手。開啟總表，確認欄位、分表及操作是否符合需求。</p>
       <button id="revise">重新修改</button>
-      <p id="revisionHint" hidden>回到本機建表視窗，輸入要調整的內容，再點「送出回覆或提問」規劃新版。</p>
+      <p id="revisionHint" hidden>回到建表助手，輸入要調整的內容，再點「送出回覆或提問」，確認後規劃新版。網頁版也可按「重新修改」。原表會保留，已填資料不會自動搬到新版。</p>
       <h2>使用說明</h2>
       <pre id="guideText" style="white-space:pre-wrap"></pre>
       <p>我也在你的 Google Drive 放了一份文字檔：</p>
@@ -86,9 +86,11 @@ function doGet(event) {
               body: JSON.stringify({runId: result.runId, done: result.done, count: result.count,
                                     masterUrl: result.masterUrl, guideText: result.baseGuideText || result.guideText})
             }).then(response => {
-              if (!response.ok) throw new Error('本機未接受完成通知');
+              if (!response.ok) throw new Error('建表助手未接受完成通知');
             }).catch(() => {
-              status.textContent += ' 無法通知本機入口；請回本機再按「確認方案並開始建表」。';
+              status.textContent += localCallback.startsWith('https://')
+                ? ' 無法通知網站；請回原網站重新開啟 Google 建表授權頁，讓系統再傳送完成通知。'
+                : ' 無法通知本機入口；請回本機再按「確認方案並開始建表」。';
             });
           }
         }).withFailureHandler(error => {
@@ -171,7 +173,7 @@ function buildUsageGuide_(result) {
     if (job.config.mode === 'sync') instructions.push('如需定時回寫暫存資料，由承辦人到「管理」啟用同步。正式送出另行確認。');
   }
   if ((job.config.statistics || []).length) instructions.push('統計結果在總表的「統計」分頁。');
-  instructions.push('若要調整，請回本機建表視窗點「重新修改」，沿用對話另建新版。已填資料不會自動搬到新版。');
+  instructions.push('建表完成後，可回建表助手用「送出回覆或提問」詢問操作方式。要調整時，輸入修改需求並確認規劃新版；網頁版也可按「重新修改」。確認新版方案後才另建表格，原表會保留，已填資料不會自動搬到新版。');
   const guideText = instructions.join('\n\n');
   let id = store.getProperty('revision:guide-id');
   if (!id) {

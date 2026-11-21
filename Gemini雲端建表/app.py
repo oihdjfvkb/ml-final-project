@@ -13,6 +13,7 @@ from web_service import (
     handle_web_callback,
     list_user_tasks,
     reply_task,
+    revise_task,
     start_async_build,
 )
 from main import parse_json
@@ -116,6 +117,18 @@ def api_task_reply(run_id):
         return jsonify(res)
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+
+
+@app.post("/api/tasks/<run_id>/revise")
+def api_task_revise(run_id):
+    user = current_user()
+    if not user:
+        return jsonify({"error": "請先登入"}), 401
+    data = request.get_json(force=True)
+    try:
+        return jsonify(revise_task(user["user_id"], run_id, data.get("message", "")))
+    except Exception as error:
+        return jsonify({"error": str(error)}), 400
 
 
 @app.route("/api/tasks/<run_id>/deploy", methods=["POST"])

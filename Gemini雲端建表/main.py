@@ -45,7 +45,7 @@ SPLIT = (
     "分表必須有至少一筆使用者提供的資料，每列一個有效負責人信箱。配對鍵可以是複合鍵，"
     "不需新增一個顯示欄。分配信箱、配對鍵、類別及送出狀態不可列入可編輯欄位。"
     "必填欄須是可編輯欄位。邀請信列出的欄位也不可包含可編輯欄位。"
-    "只由分表回寫總表，建表後不支援改派名單。承辦人在總表「管理」分頁可逐封寄送邀請，"
+    "只由分表回寫總表，不直接修改既有表的分配名單；修改名單須另建新版，既有填寫結果不會自動搬移。承辦人在總表「管理」分頁可逐封寄送邀請，"
     "或使用「寄送所有待寄邀請」，預覽建表前已確認的信件後，分別寄出並分享各自的分表。"
     "建表時不寄信。批次寄送是管理操作，沒有額外 JSON 欄位。承辦人也能從「管理」代送及啟用同步。"
     "若要求填寫者自行送出，設為 assignee：填寫者在分表勾選整份送出，"
@@ -482,14 +482,7 @@ def run(args):
         directory.mkdir(parents=True)
         state = {"runId": run_id, "mode": mode, "userTurns": [request]}
         if source:
-            state.update(revisionOf=source["runId"], priorApprovedPlan=source["approvedPlan"],
-                         userTurns=[*source["userTurns"], request],
-                         priorPlanHistory=[*source.get("priorPlanHistory", []), *source.get("planHistory", [])])
-            if not source.get("planHistory") and source.get("draft"):
-                state["priorPlanHistory"].append(source["draft"])
-            history = source.get("priorPostBuildChat", []) + read_post_build_chat(source_directory)
-            if history:
-                state["priorPostBuildChat"] = history[-12:]
+            state = revision_state(source_directory, source, run_id, request)
             source_cloud = source.get("cloud") or {}
             if (args.offer_cleanup and source_cloud.get("browserInit") and source_cloud.get("revisionCleanup")
                     and source_cloud.get("webAppUrl")):
@@ -519,10 +512,32 @@ def read_post_build_chat(directory):
             if line.strip()] if history_path.is_file() else []
 
 
-def post_build_chat(directory, state, args):
+def revision_state(source_directory, source, run_id, request):
+    """Carry planning context into a new task without carrying deployment state."""
+    request = request.strip()
+    if not source.get("approvedPlan"):
+        raise ValueError("請選擇已確認方案的任務")
+    if not request:
+        raise ValueError("請描述想修改的內容")
+    state = {
+        "runId": run_id, "mode": source["mode"],
+        "revisionOf": source["runId"], "priorApprovedPlan": source["approvedPlan"],
+        "userTurns": [*source["userTurns"], request],
+        "priorPlanHistory": [*source.get("priorPlanHistory", []), *source.get("planHistory", [])],
+    }
+    if not source.get("planHistory") and source.get("draft"):
+        state["priorPlanHistory"].append(source["draft"])
+    history = source.get("priorPostBuildChat", []) + read_post_build_chat(source_directory)
+    if history:
+        state["priorPostBuildChat"] = history[-12:]
+    return state
+
+
+def answer_post_build_question(directory, state, question, client):
+    """Answer against the approved configuration; never mutate the built task."""
     if not state.get("config") or not completed_receipt(directory, state):
         raise ValueError("此任務尚未完成建表")
-    question = input("請輸入回覆或提問\n> ").strip()
+    question = question.strip()
     if not question:
         raise ValueError("請輸入要送出的內容")
     history_path = directory / "post-build-chat.jsonl"
@@ -536,6 +551,7 @@ def post_build_chat(directory, state, args):
               "使用者明確要求修改且可以用現在的模式規劃時，revisionRequested 填 true，簡要回應要調整的地方。"
               "使用方法、詢問可行性、需求不明或無法實作時填 false，直接回答或先釐清。"
               "即使判定要改表，也要等使用者在入口同意另建新版。"
+              "新版不會修改既有試算表，也不會自動搬移舊表中後來填寫的資料。"
               "離題時簡短回到表格主題。\n"
               f"目前模式：{MODES[state['mode']][0]}。\n{MODE_GUIDANCE}\n{SPLIT}")
     if state["mode"] != "quick":
@@ -548,11 +564,19 @@ def post_build_chat(directory, state, args):
         if not Draft202012Validator(schema).is_valid(value) or not value["answer"].strip():
             raise ValueError("請提供有效的 answer 文字與 revisionRequested 布林值")
 
-    client = Client(read_key(args), directory / "calls")
     result = validated_response(client, "post-build-chat", prompt, [("user", request)],
                                 schema, validate, {}, lambda: None)
     with history_path.open("a", encoding="utf-8") as history_file:
         history_file.write(json.dumps({"user": question, **result}, ensure_ascii=False) + "\n")
+    return result
+
+
+def post_build_chat(directory, state, args):
+    if not state.get("config") or not completed_receipt(directory, state):
+        raise ValueError("此任務尚未完成建表")
+    question = input("請輸入回覆或提問\n> ").strip()
+    client = Client(read_key(args), directory / "calls")
+    result = answer_post_build_question(directory, state, question, client)
     print("\n提問回復\n" + result["answer"].strip(), flush=True)
 
 

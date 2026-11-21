@@ -20,13 +20,17 @@ from main import (
     INVITATION_PLANNING,
     SPLIT,
     WORKFLOW_KNOWLEDGE,
+    answer_post_build_question,
     build_project,
     checked_plan,
+    completed_receipt,
     generate_build_config,
     google_error_message,
     require_approved_invitation,
     parse_json,
     read_key,
+    read_post_build_chat,
+    revision_state,
     session_lock,
     validated_response,
     write_state,
@@ -104,11 +108,15 @@ def reply_task(user_id: str, run_id: str, message: str) -> dict:
     with session_lock(directory):
         backup_text = state_path.read_text(encoding="utf-8")
         state = parse_json(backup_text)
+        if completed_receipt(directory, state):
+            client = Client(_api_key(), directory / "calls")
+            answer_post_build_question(directory, state, message, client)
+            return format_task_response(directory, state)
         progress_path = directory / "web-progress.json"
         if progress_path.is_file() and parse_json(progress_path.read_text(encoding="utf-8")).get("status") == "running":
             raise ValueError("目前正在準備建表，請等候完成後再修改。")
         if any(state.get(key) for key in ("provisionedProject", "cloud", "webCallbackSecret", "sharedQuick")):
-            raise ValueError("此任務已確認建表，請先完成目前任務。建表後修改尚待接入網站。")
+            raise ValueError("此任務已確認建表，請先完成目前任務，再提問或重新修改。")
         if message == "確認信件" and state["mode"] != "quick":
             invitation = (state.get("draft") or {}).get("invitation")
             if not invitation:
@@ -132,6 +140,25 @@ def reply_task(user_id: str, run_id: str, message: str) -> dict:
             raise
 
 
+def revise_task(user_id: str, run_id: str, message: str) -> dict:
+    """Create a revision in this account, keeping the completed original intact."""
+    source_directory = get_task_dir(user_id, run_id)
+    with session_lock(source_directory):
+        source = parse_json((source_directory / "session.json").read_text(encoding="utf-8"))
+        if not completed_receipt(source_directory, source):
+            raise ValueError("請先完成建表，再重新修改。")
+        new_run_id = uuid4().hex
+        state = revision_state(source_directory, source, new_run_id, message)
+        directory = get_task_dir(user_id, new_run_id)
+        directory.mkdir(parents=True, exist_ok=False)
+        write_state(directory / "session.json", state)
+    try:
+        return run_planning_turn(user_id, new_run_id)
+    except Exception as error:
+        _set_progress(directory, "error", f"新版方案尚未產生：{error}。可在此任務補充需求後重試。")
+        return format_task_response(directory, parse_json((directory / "session.json").read_text(encoding="utf-8")))
+
+
 def run_planning_turn(user_id: str, run_id: str, *, locked=False) -> dict:
     directory = get_task_dir(user_id, run_id)
     state_path = directory / "session.json"
@@ -148,7 +175,10 @@ def run_planning_turn(user_id: str, run_id: str, *, locked=False) -> dict:
         messages = [("user", json.dumps({
             "mode": mode,
             "使用者原話（依時間順序）": state["userTurns"],
-            "上次方案（保留未變更設定，避免重複建議）": state.get("draft"),
+            "上次方案（保留未變更設定，避免重複建議）": state.get("draft") or (
+                (state.get("priorPlanHistory") or [state.get("priorApprovedPlan")])[-1]),
+            **({"原版建表後對話（供理解此次修改）": state["priorPostBuildChat"]}
+               if state.get("priorPostBuildChat") else {}),
         }, ensure_ascii=False))]
 
         schema = planning_schema_for_mode(mode)
@@ -185,6 +215,8 @@ def format_task_response(directory: Path, state: dict) -> dict:
     completion = parse_json(receipt_file.read_text(encoding="utf-8")) if receipt_file.is_file() else None
     stamp = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H%M%S")
     default_title = ((state.get("config") or {}).get("title") or state["userTurns"][0][:20]) + " " + stamp
+    completed = completed_receipt(directory, state)
+    can_edit = not any(state.get(key) for key in ("cloud", "provisionedProject", "webCallbackSecret", "sharedQuick"))
 
     return {
         "runId": state["runId"],
@@ -200,7 +232,10 @@ def format_task_response(directory: Path, state: dict) -> dict:
         "completion": completion,
         "reviewText": deployment_review(state["config"]) if state.get("config") else None,
         "reviewId": state.get("artifact"),
-        "canRevise": not any(state.get(key) for key in ("cloud", "provisionedProject", "webCallbackSecret", "sharedQuick")),
+        "canRevise": can_edit,
+        "canReply": can_edit or completed,
+        "canCreateRevision": completed,
+        "postBuildChat": read_post_build_chat(directory) if completed else [],
     }
 
 
