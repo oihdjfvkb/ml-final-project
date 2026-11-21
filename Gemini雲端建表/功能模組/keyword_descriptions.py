@@ -55,7 +55,7 @@ def describe_keywords(schema):
         workflow[key]['description'] = description
     invitation = workflow['invitation']['properties']
     for key, description in {
-        'subject': '邀請信主旨範本。可用 {{收件人信箱}}、{{表格名稱}}、{{欄位:欄名}}。欄名須完全符合固定資料欄的 label。',
+        'subject': '邀請信主旨範本。寄送時程式會加上表格名稱，不需在文案中重複加入；不附內部任務識別碼。可用 {{收件人信箱}}、{{表格名稱}}、{{欄位:欄名}}。欄名須完全符合固定資料欄的 label。',
         'body': '邀請信內文範本。可用主旨的變數、{{分表連結}} 和 {{清單:欄名｜欄名}}。清單依各收件人的分配資料逐列顯示，欄名須符合固定資料欄的 label。',
         'itemColumns': '信末附上的負責項目欄位 ID。信件內文含清單變數時不另附此清單。',
         'recipientOverrides': '建表前已核准的個別邀請信。依分表收件人信箱套用，只提供要替換的主旨或內文。',
@@ -63,7 +63,7 @@ def describe_keywords(schema):
         invitation[key]['description'] = description
     for key, description in {
         'recipient': '對應分表名單中的收件人信箱，一個信箱只可有一筆個別文案。',
-        'subject': '此收件人的完整主旨。省略時沿用共用主旨。',
+        'subject': '此收件人的完整主旨文案。寄送時同樣會加上表格名稱，不附內部任務識別碼。省略時沿用共用主旨。',
         'body': '此收件人的完整內文。省略時沿用共用內文。',
     }.items():
         invitation['recipientOverrides']['items']['properties'][key]['description'] = description

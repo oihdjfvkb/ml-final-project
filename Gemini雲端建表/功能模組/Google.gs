@@ -290,8 +290,8 @@ function invitationDraft_(job) {
   return job.config.workflow.invitation || {subject: '填寫邀請', body: '請開啟下方連結填寫。'};
 }
 
-function invitationSubjectPrefix_(jobId, title) {
-  return '[' + jobId + '] ' + title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 60) + '｜';
+function invitationSubjectPrefix_(title) {
+  return title.replace(/[\x00-\x1f\x7f]/g, ' ').slice(0, 60) + '｜';
 }
 
 function invitationDetails_(job, assignedRows, fromOwnerPage, includeItems) {
@@ -336,7 +336,7 @@ function invitationMessage_(jobId, job, group, fromOwnerPage, link) {
   const details = invitationDetails_(job, assignedRows, fromOwnerPage, !/\{\{\s*清單\s*[:：]/.test(body));
   if (!linkPlaced) details.push(link);
   return {
-    subject: invitationSubjectPrefix_(jobId, title) + renderedSubject,
+    subject: invitationSubjectPrefix_(title) + renderedSubject,
     body: [renderedBody, ...details].join('\n\n'),
     recipient: group.assignee,
   };
