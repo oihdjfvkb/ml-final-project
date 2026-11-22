@@ -190,6 +190,8 @@ python ".\簡易入口.py"
 
 ## 程式架構
 
+### 整體流程
+
 ```mermaid
 flowchart TD
     UI["本機 Tkinter 入口"] --> MAIN["Python 任務與多輪對話"]
@@ -206,6 +208,81 @@ flowchart TD
     INIT --> SERVICE
     DRIVE --> ACTIONS["總表管理、寄信、送出與排程"]
 ```
+
+### 網頁版架構
+
+使用者在電腦或手機的瀏覽器操作，網站主機負責呼叫 Gemini、檢查設定，以及使用建表者的 Google 授權建立和部署 Apps Script 專案。目前跨裝置測試由 Windows 開發電腦執行 Flask，透過 ngrok 提供公開 HTTPS 入口。產生的試算表與 Apps Script 專案屬於建表者自己的 Google 帳號。
+
+```mermaid
+flowchart TD
+    USER["使用者瀏覽器 電腦或手機"]
+    TUNNEL["ngrok 公開 HTTPS 通道"]
+
+    subgraph HOST["網站主機 目前為 Windows 開發電腦"]
+        WEB["app.py 與 index.html 網頁及 API"]
+        AUTH["web_auth.py Google 登入與授權管理"]
+        TASK["web_service.py 任務規劃 建表進度 提問與修改"]
+        MAIN["main.py 共用提示詞 JSON 驗證與修訂邏輯"]
+        CLIENT["gemini.py AI 請求與回覆"]
+        BUILD["pipeline.py 與功能模組 驗證並產生 Code.gs"]
+        DEPLOY["cloud.py 建立專案與部署"]
+        TOKEN["tokens 依 Google 帳號保存 OAuth 憑證"]
+        STATE["outputs 依帳號及任務保存對話 設定 進度與結果"]
+    end
+
+    subgraph EXTERNAL["Google 雲端服務"]
+        GOOGLE_AUTH["Google OAuth 登入與授權頁"]
+        GEMINI["Gemini API"]
+        SCRIPT_API["Apps Script API"]
+        PROJECT["建表者的 Apps Script 專案與 Web App"]
+        FILES["建表者 Drive 中的總表 分表及使用說明"]
+        MAIL["Google 寄信服務"]
+    end
+
+    USER <-->|HTTPS 請求與回應| TUNNEL
+    TUNNEL <-->|轉送本機 HTTPS 網站| WEB
+    USER <-->|Google 登入與同意權限| GOOGLE_AUTH
+    WEB --> AUTH
+    AUTH <-->|交換及更新授權憑證| GOOGLE_AUTH
+    AUTH <--> TOKEN
+    WEB <--> TASK
+    TASK -->|取得建表者的 Google 授權| AUTH
+    TASK --> MAIN
+    TASK -->|需求規劃| CLIENT
+    MAIN -->|產生設定及建表後回答| CLIENT
+    CLIENT <-->|需求及 JSON 回覆| GEMINI
+    TASK <--> STATE
+    TASK -->|確認設定後產生程式| BUILD
+    BUILD -->|Code.gs| DEPLOY
+    TASK -->|確認部署| DEPLOY
+    DEPLOY -->|使用建表者授權| SCRIPT_API
+    SCRIPT_API -->|建立及部署| PROJECT
+    USER <-->|專案授權 初始化與建表結果| PROJECT
+    PROJECT -->|建立檔案及設定權限| FILES
+    FILES -->|管理操作 填寫送出及排程| PROJECT
+    PROJECT -->|寄送邀請| MAIL
+```
+
+#### 從登入到建表完成
+
+1. **登入網站。** 瀏覽器經公開 HTTPS 網址連到 Flask，再前往 Google 登入與授權。`web_auth.py` 以 Google 帳號的識別碼區分使用者，將 OAuth 憑證保存到網站主機的 `tokens/{user_id}.json`。
+2. **討論需求與確認方案。** 瀏覽器呼叫 `app.py` 的任務 API，由 `web_service.py` 管理對話，並重用 `main.py` 的提示詞與檢查邏輯。Gemini 由網站主機呼叫，需求、設定和呼叫紀錄保存於 `outputs/{user_id}/{run_id}/`。分表任務須先確認邀請信。
+3. **驗證與部署。** 使用者確認方案後，Python 與 Node.js 執行設定檢查，通過後組合既有 Apps Script 模組。使用者核對實際設定與檔名，再由網站主機使用該帳號的 OAuth 授權，透過 Apps Script API 建立專案、上傳程式並部署。
+4. **授權專案並初始化。** 使用者從網站開啟 Google 建表頁，完成該 Apps Script 專案的授權，由 Google 端程式建立總表、分表及使用說明。完成後，建表頁會透過使用者的瀏覽器向網站的 `/api/callback/...` 傳送結果；網站核對任務、驗證碼和結果格式後保存，前端輪詢取得完成狀態。
+5. **使用表格及規劃新版。** 承辦人從總表管理寄信、代送與同步排程；填寫者在 Google 試算表操作。這些功能由對應的 Apps Script 專案執行。網站仍可回答建表後問題；重新修改會沿用原對話另建任務，重新確認後才建立新版，原表會保留。
+
+#### 資料與執行位置
+
+| 位置 | 保存或執行的內容 |
+| --- | --- |
+| 使用者瀏覽器 | 網頁介面、登入狀態 Cookie、Google 授權頁，以及初始化完成通知的傳送。 |
+| 網站主機 | 團隊的 Gemini API key、各帳號 OAuth 憑證、任務對話、AI 呼叫紀錄、JSON 設定、程式產物與進度。 |
+| Gemini 服務 | 接收網站主機傳送的需求與對話，回傳規劃、回答及 JSON 設定。 |
+| 建表者的 Google Drive 與 Apps Script | 總表、分表、使用說明、專案程式，以及寄信、鎖定、回寫和排程所需的執行紀錄與設定。 |
+
+目前 Google 建立專案的 API 請求由網站主機以使用者授權發起。需求對話會經過網站主機並傳給 Gemini，OAuth 憑證也保存在網站主機；現行架構尚未將 AI 改為校內模型，或改成由瀏覽器直接呼叫建表 API。
+
+### 檔案與主要函式
 
 | 檔案                                              | 用途                                                                                                                                                             |
 | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
