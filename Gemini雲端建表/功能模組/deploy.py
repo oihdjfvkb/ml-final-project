@@ -9,6 +9,8 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
+from keywords import submission_permissions
+
 
 API = "https://script.googleapis.com/v1"
 ACCESS_LEVELS = ("MYSELF", "DOMAIN", "ANYONE")
@@ -75,7 +77,7 @@ def initialize_until_ready(token, state, save):
 
 def deploy_web_app(directory, access="MYSELF", prepared_script_id=None, initialize=False):
     config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
-    if config.get("workflow", {}).get("submissionActor") == "assignee":
+    if submission_permissions(config.get("workflow", {}))[0]:
         raise ValueError("填寫者自行送出請使用 Gemini 建表入口的 --deploy-web")
     token = os.environ.get("APPS_SCRIPT_ACCESS_TOKEN", "").strip()
     if not token:

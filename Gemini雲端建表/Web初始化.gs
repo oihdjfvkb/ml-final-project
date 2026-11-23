@@ -167,9 +167,14 @@ function buildUsageGuide_(result) {
     ].join('\n'));
     instructions.push('要單獨寄送某封信，請在總表「管理」找到該人，點「寄送邀請」，核對後按「確認並寄出」。如需修改文案，回到建表助手直接描述要改的文案及適用對象，再按「送出回覆或提問」規劃新版。本使用說明會記錄收件者、實際主旨、內文及寄送結果。');
     instructions.push('填寫者請用收到邀請的 Google 帳號開啟信中的分表，填寫開放的欄位。');
-    instructions.push(job.config.workflow.submissionActor === 'assignee'
-      ? '填寫者：到分表「送出」分頁勾選，等狀態顯示已回寫並鎖定。承辦人也可代送。'
-      : '填寫者完成後通知承辦人。承辦人到總表「管理」點「送出並回寫」，確認後鎖定分表。');
+    if (assigneeCanSubmit_(job.config.workflow)) {
+      instructions.push('填寫者：到分表「送出」分頁勾選，等狀態顯示已回寫並鎖定。');
+      instructions.push('承辦人可從總表「管理」退回已送出的分表，選擇開放整份分表、單一分頁或同一分頁的指定儲存格，並可留言。總表先保留上次收到的資料，狀態改回未送出。填寫者從原分表「送出」查看說明，補正後再勾選送出。');
+    }
+    instructions.push('分表填寫期間，承辦人可在總表「管理」調整資料分頁或儲存格的額外鎖定。姓名、學號等固定欄位維持原有保護。');
+    if (ownerCanSubmit_(job.config.workflow)) {
+      instructions.push('承辦人可到總表「管理」點「送出並回寫」，確認後鎖定分表。');
+    }
     if (job.config.mode === 'sync') instructions.push('如需定時回寫暫存資料，由承辦人到「管理」啟用同步。正式送出另行確認。');
   }
   if ((job.config.statistics || []).length) instructions.push('統計結果在總表的「統計」分頁。');
@@ -323,7 +328,7 @@ const ASSIGNEE_CURSOR = 'prototype:assignee-submission-cursor';
 
 function prepareAssigneeSubmission_(jobId) {
   const job = readyJob_(jobId);
-  if (job.config.workflow.submissionActor !== 'assignee' || properties_().getProperty(ASSIGNEE_JOB) === jobId) return;
+  if (!assigneeCanSubmit_(job.config.workflow) || properties_().getProperty(ASSIGNEE_JOB) === jobId) return;
   requireThat_(job.owner === admin_(false), '此任務不屬於目前帳號');
   for (let index = 0; index < job.count; index++) {
     const group = loadJson_(groupKey_(jobId, index));
@@ -353,7 +358,7 @@ function processAssigneeSubmissions_() {
     const jobId = properties.getProperty(ASSIGNEE_JOB);
     if (!jobId) return;
     const job = readyJob_(jobId);
-    requireThat_(owner === job.owner && job.config.workflow.submissionActor === 'assignee', '送出排程權限不符');
+    requireThat_(owner === job.owner && assigneeCanSubmit_(job.config.workflow), '送出排程權限不符');
     let index = Number(properties.getProperty(ASSIGNEE_CURSOR) || 0) % job.count;
     const deadline = Date.now() + 20000;
     for (let checked = 0; checked < job.count && Date.now() < deadline; checked++) {
@@ -371,7 +376,7 @@ function processAssigneeSubmissions_() {
 function processAssigneeGroup_(jobId, job, index) {
   const key = groupKey_(jobId, index);
   const group = loadJson_(key);
-  if (group.assigneeReceipt || group.delivery === 'none') return;
+  if (group.assigneeReceipt || group.delivery === 'none' || group.status === 'returning') return;
   const sheet = SpreadsheetApp.openById(group.fileId).getSheetByName('送出');
   const request = sheet.getRange('A2');
   const status = sheet.getRange('B2');
@@ -395,22 +400,126 @@ function processAssigneeGroup_(jobId, job, index) {
   saveJson_(key, completed);
 }
 
+function managedRange_(job, tabs, selection) {
+  requireThat_(['all', 'sheet', 'cell'].includes(selection?.scope), '請選擇操作範圍');
+  if (selection.scope === 'all') return {scope: 'all'};
+  const tab = tabs.find(item => item.sheet.getSheetId() === selection.sheetId);
+  requireThat_(tab, '請選擇此分表的資料分頁');
+  const target = {scope: selection.scope, sheetId: selection.sheetId};
+  if (selection.scope === 'cell') {
+    const input = selection.cells ?? selection.cell;
+    requireThat_(typeof input === 'string', '請輸入儲存格位置，例如 C2、D4');
+    const cells = [...new Set(input.toUpperCase().split(/[\s,，、]+/).filter(Boolean))];
+    requireThat_(cells.length, '請輸入儲存格位置，例如 C2、D4');
+    const editable = new Set(job.config.columns.flatMap(({id}, index) =>
+      job.config.workflow.editColumns.includes(id) ? [columnLetter_(index)] : []));
+    for (const cell of cells) {
+      const address = /^([A-Z]{1,2})([1-9]\d*)$/.exec(cell);
+      requireThat_(address && editable.has(address[1]) && Number(address[2]) >= 2 &&
+        Number(address[2]) <= tab.rows + 1, '「' + cell + '」不在原本可填寫的範圍，請核對儲存格位置');
+    }
+    target.cells = cells;
+  }
+  return target;
+}
+
+function returnForCorrection_({job, key, group}, approval) {
+  const version = group.submissionVersion ?? 0;
+  requireThat_(approval?.version === version, '送出版本已更新，請從總表重新開啟退回補正');
+  if (group.status === 'open' && group.returnedSubmissionVersion === version) return false;
+  requireThat_(group.status === 'complete' || group.status === 'returning', '只能退回已正式送出的分表');
+  const config = job.config;
+  const tabs = groupSheets_(group);
+  const submission = SpreadsheetApp.openById(group.fileId).getSheetByName('送出');
+  requireThat_(submission, '找不到原分表的送出分頁');
+  const master = masterContext_(job);
+  const byId = new Map(config.columns.map((column, index) => [column.id, index]));
+  const childRows = readGroup_(config, tabs, {allowEditableFormulas: true});
+  const rowIndices = matchAssignedRows_(config.workflow, byId, master.rows, group.assignee, childRows)
+    .map(match => match.target.index);
+  if (group.status === 'complete') {
+    const reason = typeof approval.reason === 'string' ? approval.reason.trim() : '';
+    requireThat_(reason.length <= 500, '補正說明最多 500 字');
+    group.correction = managedRange_(job, tabs, approval);
+    group.returnReason = reason;
+    group.status = 'returning';
+    saveJson_(key, group);
+  }
+  writeSubmissionStatus_(master.sheet, rowIndices, byId.get(config.workflow.statusColumn), '未送出');
+  const checkbox = submission.getRange('A2');
+  checkbox.uncheck();
+  const target = group.correction;
+  const targetSheet = tabs.find(({sheet}) => sheet.getSheetId() === target.sheetId);
+  const cells = target.cells ?? (target.cell ? [target.cell] : []);
+  const location = targetSheet
+    ? '「' + targetSheet.sheet.getName() + '」' + (cells.length ? '的 ' + cells.join('、') : '分頁')
+    : '整份分表';
+  const message = '承辦人已退回補正。請修正' + location + '開放的欄位，再勾選送出。';
+  submission.getRange('B2').setValue(message + (group.returnReason ? '\n補正說明：' + group.returnReason : ''));
+  reopenGroupData_(job, tabs, group.correction);
+  privateSheetProtection_(submission, job.owner, [checkbox]);
+  SpreadsheetApp.flush();
+  delete group.assigneeReceipt;
+  delete group.submitRequested;
+  delete group.submitError;
+  delete group.returnReason;
+  group.returnedSubmissionVersion = version;
+  group.status = 'open';
+  saveJson_(key, group);
+  return true;
+}
+
+function adjustGroupLock_({job, group}, selection) {
+  requireThat_(group.status === 'open', '只可調整填寫中的分表。已送出時，請先退回補正。');
+  requireThat_(selection?.version === (group.submissionVersion ?? 0), '送出版本已更新，請從總表重新開啟調整鎖定');
+  requireThat_(['lock', 'unlock'].includes(selection?.operation), '請選擇鎖定或解鎖');
+  const tabs = groupSheets_(group);
+  const target = managedRange_(job, tabs, selection);
+  for (const {sheet, rows} of tabs) {
+    if (target.scope !== 'all' && sheet.getSheetId() !== target.sheetId) continue;
+    const ranges = target.scope === 'cell' ? target.cells.map(cell => sheet.getRange(cell)) :
+      [sheet.getRange(2, 1, rows, job.config.columns.length)];
+    const prefix = '建表助手額外鎖定:' + target.scope + ':';
+    const existing = new Map();
+    for (const protection of sheet.getProtections(SpreadsheetApp.ProtectionType.RANGE)) {
+      const label = protection.getDescription();
+      if (!label?.startsWith(prefix) || label !== prefix + protection.getRange().getA1Notation()) continue;
+      if (!existing.has(label)) existing.set(label, []);
+      existing.get(label).push(protection);
+    }
+    for (const range of ranges) {
+      const label = prefix + range.getA1Notation();
+      const protections = existing.get(label) ?? [];
+      if (selection.operation === 'lock') {
+        restrictProtection_(protections[0] || range.protect().setDescription(label), job.owner);
+      } else {
+        for (const item of protections) item.remove();
+      }
+    }
+  }
+  SpreadsheetApp.flush();
+}
+
 function writeMasterActions_(jobId) {
   const job = readyJob_(jobId);
   requireThat_(job.owner === admin_(false), '此任務不屬於目前帳號');
-  const doneKey = 'prototype:master-actions:batch-invitations:' + jobId;
+  const doneKey = 'prototype:master-actions:corrections:' + jobId;
   if (properties_().getProperty(doneKey)) return;
   const url = ScriptApp.getService().getUrl();
   requireThat_(url && url.endsWith('/exec'), '找不到已部署的管理入口');
   const base = url + '?job=' + encodeURIComponent(jobId) + '&action=';
-  const rows = [['填寫者', '邀請', '送出']];
+  const allowOwnerSubmit = ownerCanSubmit_(job.config.workflow);
+  const allowCorrection = assigneeCanSubmit_(job.config.workflow);
+  const rows = [['填寫者', '邀請', allowOwnerSubmit ? '送出' : '', allowCorrection ? '補正' : '', '額外鎖定']];
   for (let index = 0; index < job.count; index++) {
     const group = loadJson_(groupKey_(jobId, index));
     rows.push([group.assignee, ['寄送邀請', base + 'invite&group=' + index],
-      ['送出並回寫', base + 'submit&group=' + index]]);
+      allowOwnerSubmit ? ['送出並回寫', base + 'submit&group=' + index] : '',
+      allowCorrection ? ['退回補正', base + 'return&group=' + index] : '',
+      ['調整鎖定', base + 'protection&group=' + index]]);
   }
-  if (job.config.mode === 'sync') rows.push(['排程', ['啟用定時同步', base + 'schedule'], '']);
-  rows.push(['全部填寫者', ['寄送所有待寄邀請', base + 'inviteAll'], '']);
+  if (job.config.mode === 'sync') rows.push(['排程', ['啟用定時同步', base + 'schedule'], '', '', '']);
+  rows.push(['全部填寫者', ['寄送所有待寄邀請', base + 'inviteAll'], '', '', '']);
   const master = SpreadsheetApp.openById(job.masterId);
   const sheet = master.getSheetByName('管理') || master.insertSheet('管理');
   if (rows.length > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), rows.length - sheet.getMaxRows());
@@ -420,10 +529,10 @@ function writeMasterActions_(jobId) {
     if (link) value.setLinkUrl(cell[1]);
     return value.build();
   }));
-  sheet.getRange(1, 1, rows.length, 3).setRichTextValues(values);
+  sheet.getRange(1, 1, rows.length, rows[0].length).setRichTextValues(values);
   sheet.setFrozenRows(1);
   const displayRows = rows.map(row => row.map(cell => Array.isArray(cell) ? cell[0] : cell));
-  sizeTextColumns_(sheet, displayRows, [145, 145, 145]);
+  sizeTextColumns_(sheet, displayRows, [145, 145, 145, 145, 145]);
   SpreadsheetApp.flush();
   properties_().setProperty(doneKey, 'true');
 }
@@ -439,8 +548,10 @@ function masterActionContext_(action, jobId, index) {
     requireThat_(job.config.mode === 'sync', '只有持續同步模式可啟用排程');
     return {job};
   }
-  requireThat_((action === 'invite' || action === 'submit') &&
+  requireThat_(['invite', 'submit', 'return', 'protection'].includes(action) &&
     Number.isInteger(index) && index >= 0 && index < job.count, '管理動作或分表序號無效');
+  requireThat_(action !== 'submit' || ownerCanSubmit_(job.config.workflow), '此任務不允許承辦人代送');
+  requireThat_(action !== 'return' || assigneeCanSubmit_(job.config.workflow), '此任務未啟用填寫者自行送出');
   const key = groupKey_(jobId, index);
   return {job, key, group: loadJson_(key)};
 }
@@ -552,7 +663,22 @@ function masterActionPage_(params) {
     if (params.action === 'inviteAll') return batchInvitationPage_(params.job);
     const index = /^\d+$/.test(params.group || '') ? Number(params.group) : null;
     const {job, group} = masterActionContext_(params.action, params.job, index);
-    const labels = {invite: '寄送邀請並分享分表', submit: '鎖定分表並回寫總表', schedule: '啟用定時同步'};
+    const labels = {invite: '寄送邀請並分享分表', submit: '鎖定分表並回寫總表', schedule: '啟用定時同步',
+      return: '退回補正', protection: '調整鎖定'};
+    const isReturn = params.action === 'return';
+    const hasRangeSettings = isReturn || params.action === 'protection';
+    let rangeSettings = null;
+    if (hasRangeSettings) {
+      const unavailable = isReturn
+        ? (!['complete', 'returning'].includes(group.status) ? '只能退回已正式送出的分表。' : '')
+        : (group.status !== 'open' ? '只可調整填寫中的分表。已送出時，請先退回補正。' : '');
+      rangeSettings = {
+        version: group.submissionVersion ?? 0,
+        tabs: unavailable ? [] : groupSheets_(group).map(({sheet}) => ({id: sheet.getSheetId(), name: sheet.getName()})),
+        unavailable,
+        resuming: group.status === 'returning'
+      };
+    }
     let preview = null;
     const alreadyPrepared = params.action === 'invite' && group.delivery !== 'none';
     if (params.action === 'invite' && !alreadyPrepared) {
@@ -560,7 +686,7 @@ function masterActionPage_(params) {
     }
     const payload = JSON.stringify({
       action: params.action, job: params.job, index,
-      preview, alreadyPrepared,
+      preview, alreadyPrepared, rangeSettings,
       label: labels[params.action] + (group ? '：' + group.assignee : '')
     }).replace(/</g, '\\u003c');
     return HtmlService.createHtmlOutput(`
@@ -570,6 +696,23 @@ function masterActionPage_(params) {
         <p>請核對建表前確認的信件及此收件者的分表連結。</p>
         <p id="subject"></p>
         <p id="body" style="white-space:pre-wrap;overflow-wrap:anywhere"></p>
+      </section>
+      <section id="rangeSettings" hidden>
+        <p><label id="operationLabel" hidden>操作
+          <select id="operation"><option value="lock">鎖定</option><option value="unlock">解鎖</option></select>
+        </label></p>
+        <p><label>範圍
+          <select id="scope">
+            <option value="all">整份分表</option>
+            <option value="sheet">單一資料分頁</option>
+            <option value="cell">指定儲存格</option>
+          </select>
+        </label></p>
+        <p><label id="tabLabel" hidden>資料分頁 <select id="tab"></select></label></p>
+        <p><label id="cellLabel" hidden>儲存格（同一分頁，可填多格）<br>
+          <textarea id="cells" rows="2" placeholder="例如 C2、D4、E6"></textarea>
+        </label></p>
+        <p><label id="reasonLabel" hidden>補正說明（選填）<br><textarea id="reason" rows="3" maxlength="500"></textarea></label></p>
       </section>
       <button id="action">確認執行</button>
       <p id="status" role="status">確認後才會執行。</p>
@@ -581,6 +724,11 @@ function masterActionPage_(params) {
         const status = document.getElementById('status');
         const progress = document.getElementById('progress');
         const waiting = document.getElementById('waiting');
+        const settings = request.rangeSettings;
+        const isReturn = request.action === 'return';
+        const scope = document.getElementById('scope');
+        const tab = document.getElementById('tab');
+        const cells = document.getElementById('cells');
         document.getElementById('title').textContent = request.label;
         if (request.alreadyPrepared) {
           button.hidden = true;
@@ -593,8 +741,43 @@ function masterActionPage_(params) {
           button.textContent = '確認並寄出';
           status.textContent = '送出時會寄信並分享分表。';
         }
+        if (settings) {
+          if (settings.unavailable) {
+            button.hidden = true;
+            status.textContent = settings.unavailable;
+          } else {
+            button.textContent = isReturn ? '確認退回補正' : '確認調整鎖定';
+            status.textContent = isReturn
+              ? '退回後總表狀態會改回未送出。先前的資料會保留，填寫者可在原分表查看補正說明。額外鎖定仍可從管理頁調整。'
+              : '解鎖只會解除同範圍的額外鎖定。原本不能填寫的欄位和其他範圍的鎖定仍有效。';
+            if (settings.resuming) {
+              status.textContent = '先前的退回未完成。確認後會按原範圍與說明接續。';
+            } else {
+              document.getElementById('rangeSettings').hidden = false;
+              document.getElementById('operationLabel').hidden = isReturn;
+              document.getElementById('reasonLabel').hidden = !isReturn;
+              for (const sheet of settings.tabs) tab.add(new Option(sheet.name, sheet.id));
+              scope.onchange = () => {
+                document.getElementById('tabLabel').hidden = scope.value === 'all';
+                document.getElementById('cellLabel').hidden = scope.value !== 'cell';
+              };
+            }
+          }
+        }
         button.onclick = () => {
-          if (button.disabled || request.alreadyPrepared) return;
+          if (button.disabled || button.hidden) return;
+          let approval = request.preview;
+          if (settings) {
+            if (scope.value === 'cell' && !cells.value.trim()) {
+              status.textContent = '請輸入儲存格位置，例如 C2、D4。';
+              return;
+            }
+            approval = {
+              version: settings.version, scope: scope.value, sheetId: Number(tab.value), cells: cells.value,
+              reason: document.getElementById('reason').value,
+              operation: document.getElementById('operation').value
+            };
+          }
           button.disabled = true;
           status.textContent = request.label + '，處理中…';
           const start = Date.now();
@@ -615,7 +798,7 @@ function masterActionPage_(params) {
             finish();
             status.textContent = error.message;
             button.disabled = false;
-          }).manageFromMaster(request.action, request.job, request.index, request.preview);
+          }).manageFromMaster(request.action, request.job, request.index, approval);
         };
       </script>`);
   } catch (error) {
@@ -635,6 +818,15 @@ function manageFromMaster(action, jobId, index, approval) {
   if (action === 'schedule') {
     const result = installSyncSchedule(jobId);
     return '已啟用每 ' + result.minutes + ' 分鐘定時同步。';
+  }
+  if (action === 'return') {
+    const returned = withLock_(() => returnForCorrection_(masterActionContext_(action, jobId, index), approval));
+    return returned ? '已退回補正。填寫者可從原分表查看說明，修正後重新送出。' :
+      '本次送出已退回，補正範圍維持原設定。';
+  }
+  if (action === 'protection') {
+    withLock_(() => adjustGroupLock_(masterActionContext_(action, jobId, index), approval));
+    return approval.operation === 'lock' ? '已套用額外鎖定。' : '已解除這個範圍的額外鎖定（如果原先有設定）。';
   }
   withLock_(() => finalizeSubmission_(masterActionContext_(action, jobId, index)));
   return '分表已鎖定，資料已回寫總表。';

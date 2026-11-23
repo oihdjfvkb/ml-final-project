@@ -115,12 +115,16 @@ function privateSheetProtection_(sheet, owner, openRanges) {
   const protections = sheet.getProtections(SpreadsheetApp.ProtectionType.SHEET);
   requireThat_(protections.length <= 1, '工作表保護設定有異常');
   const protection = protections[0] || sheet.protect().setDescription('三模式原型管理的工作表');
+  restrictProtection_(protection, owner);
+  protection.setUnprotectedRanges(openRanges);
+}
+
+function restrictProtection_(protection, owner) {
   protection.setWarningOnly(false);
   protection.addEditor(owner);
   const editors = protection.getEditors().filter(user => email_(user.getEmail()) !== owner);
   if (editors.length) protection.removeEditors(editors);
   if (protection.canDomainEdit()) protection.setDomainEdit(false);
-  protection.setUnprotectedRanges(openRanges);
 }
 
 function jobKey_(jobId) { return 'prototype:job:' + jobId; }
@@ -248,7 +252,8 @@ function sendInvitation_(jobId, index, fromOwnerPage, approval) {
     requireThat_(!/@example\.(com|org|net)$/i.test(group.assignee), '請使用自己控制的測試帳號');
     const url = ScriptApp.getService().getUrl();
     requireThat_(url && url.endsWith('/exec'), '請先部署 Web App');
-    const token = fromOwnerPage ? null : Utilities.getUuid() + Utilities.getUuid();
+    const token = fromOwnerPage || job.config.workflow.allowAssigneeSubmit === false
+      ? null : Utilities.getUuid() + Utilities.getUuid();
     const message = invitationMessage_(jobId, job, group, fromOwnerPage, linkForInvitation_(url, token, group));
     if (fromOwnerPage) requireInvitationPreview_(approval, message);
     let receipt;
@@ -306,9 +311,12 @@ function invitationDetails_(job, assignedRows, fromOwnerPage, includeItems) {
     sections.push('負責項目\n' + items.join('\n'));
   }
   if (fromOwnerPage) {
-    sections.push(job.config.workflow.submissionActor === 'assignee'
-      ? '填寫完成後，到分表的「送出」分頁勾選送出，並等待狀態更新。'
-      : '填寫完成後，請通知承辦人，由承辦人在總表確認送出。');
+    const flow = job.config.workflow;
+    if (assigneeCanSubmit_(flow)) {
+      sections.push('填寫完成後，到分表的「送出」分頁勾選送出，並等待狀態更新。');
+    } else if (ownerCanSubmit_(flow)) {
+      sections.push('填寫完成後，請通知承辦人，由承辦人在總表確認送出。');
+    }
   }
   return sections;
 }
@@ -356,6 +364,8 @@ function linkContext_(token, runsAsAssignee) {
   const binding = loadJson_(tokenKey_(token));
   requireThat_(Date.now() < binding.expiresAt, '連結已過期');
   const job = readyJob_(binding.jobId);
+  // Legacy invitation links supported submission before this flag existed.
+  requireThat_(job.config.workflow.allowAssigneeSubmit !== false, '此任務不允許填寫者自行送出');
   const key = groupKey_(binding.jobId, binding.index);
   const group = loadJson_(key);
   const actor = email_(Session.getActiveUser().getEmail());
@@ -396,13 +406,15 @@ function groupSheets_(group) {
   });
 }
 
-function readGroup_(config, sheets) {
+function readGroup_(config, sheets, {allowEditableFormulas = false} = {}) {
+  const editable = new Set(allowEditableFormulas ? config.workflow.editColumns : []);
   return sheets.flatMap(tab => {
     const headers = tab.sheet.getRange(1, 1, 1, config.columns.length).getValues()[0];
     requireThat_(headers.every((value, index) => value === config.columns[index].label), '分表欄位已變更');
     const range = tab.sheet.getRange(2, 1, tab.rows, config.columns.length);
     const formulas = range.getFormulas();
-    requireThat_(formulas.every(row => row.every(value => value === '')), '填寫區請使用純值，不能包含公式');
+    requireThat_(formulas.every(row => row.every((value, index) =>
+      value === '' || editable.has(config.columns[index].id))), '填寫區請使用純值，不能包含公式');
     return range.getValues();
   });
 }
@@ -422,8 +434,25 @@ function writeBack_(sheet, changes, statusColumn) {
   }
   SpreadsheetApp.flush();
   if (statusColumn !== null) {
-    for (const change of changes) sheet.getRange(change.index + 2, statusColumn + 1).setValue('已送出');
-    SpreadsheetApp.flush();
+    writeSubmissionStatus_(sheet, changes.map(change => change.index), statusColumn, '已送出');
+  }
+}
+
+function writeSubmissionStatus_(sheet, rowIndices, statusColumn, status) {
+  for (const index of rowIndices) sheet.getRange(index + 2, statusColumn + 1).setValue(status);
+  SpreadsheetApp.flush();
+}
+
+function reopenGroupData_(job, tabs, correction) {
+  const {config, owner} = job;
+  const columns = config.workflow.editColumns.map(id => config.columns.findIndex(column => column.id === id) + 1);
+  for (const tab of tabs) {
+    let editable = [];
+    if (!correction || correction.scope === 'all' || correction.sheetId === tab.sheet.getSheetId()) {
+      editable = correction?.scope === 'cell' ? (correction.cells ?? [correction.cell]).map(cell => tab.sheet.getRange(cell)) :
+        columns.map(column => tab.sheet.getRange(2, column, tab.rows));
+    }
+    privateSheetProtection_(tab.sheet, owner, editable);
   }
 }
 
@@ -435,6 +464,7 @@ function submitFromLink(token) {
 
 function finalizeSubmission_({job, key, group}) {
     if (group.status === 'complete') return {submitted: true};
+    requireThat_(group.status !== 'returning', '分表正在退回補正，請等承辦人完成後再送出');
     const config = job.config;
     const master = masterContext_(job);
     const sheets = groupSheets_(group);
@@ -450,11 +480,7 @@ function finalizeSubmission_({job, key, group}) {
       try {
         changes = workflowPlan_(config, master.rows, group.assignee, readGroup_(config, sheets), true);
       } catch (error) {
-        for (const tab of sheets) {
-          const editable = config.workflow.editColumns.map(id =>
-            tab.sheet.getRange(2, config.columns.findIndex(column => column.id === id) + 1, tab.rows));
-          privateSheetProtection_(tab.sheet, job.owner, editable);
-        }
+        reopenGroupData_(job, sheets, group.correction);
         SpreadsheetApp.flush();
         group.status = 'open';
         saveJson_(key, group);
@@ -467,6 +493,8 @@ function finalizeSubmission_({job, key, group}) {
     if (!changes) changes = workflowPlan_(config, master.rows, group.assignee, readGroup_(config, sheets), true);
     writeBack_(master.sheet, changes, config.columns.findIndex(c => c.id === config.workflow.statusColumn));
     group.status = 'complete';
+    group.submissionVersion = (group.submissionVersion ?? 0) + 1;
+    delete group.correction;
     saveJson_(key, group);
     return {submitted: true};
 }

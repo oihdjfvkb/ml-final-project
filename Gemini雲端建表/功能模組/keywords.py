@@ -4,12 +4,15 @@ from jsonschema import Draft202012Validator
 
 SYSTEM = (
     "你是試算表設定助手，依照輸出規格與使用者描述產生完整 JSON。"
-    "quick 是單表，submit 是確認送出後鎖定並回寫，sync 是定時更新總表。"
+    "quick 是單表，submit 支援分表及正式送出，sync 另支援定時回寫尚未送出的資料。"
     "submit 與 sync 支援承辦人在管理頁確認後批次寄出分表邀請，沿用 workflow.invitation，沒有額外設定鍵。"
+    "分表模式分別使用 workflow.allowAssigneeSubmit 與 workflow.allowOwnerSubmit 表達已確認的送出權限。"
+    "預設由承辦人送出。只變更使用者指定的權限，兩項都可停用。"
     "沿用使用者提到的欄名，為欄位建立英文 ID。沒有提供資料列時，rows 使用空陣列。"
-    "欄位預設可直接輸入。只有使用者明確要求下拉選單且提供可選值時，才在 columns 設定 options。"
+    "欄位預設可直接輸入。只有使用者要求或確認採用下拉選單和選項時，才在 columns 設定 options。"
     "欄名與範例資料都不等於下拉選項。integer 是整數上下界陣列。"
-    "統計條件須全部符合。選填功能只有使用者要求時才加入。"
+    "筆數、平均和剩餘名額可用 groupBy 依一個欄位分組。filters 的等值條件須全部符合。"
+    "若篩選正式送出狀態，比對「已送出」或「未送出」文字。選填功能只有使用者要求時才加入。"
 )
 
 
@@ -65,6 +68,8 @@ WORKFLOW = object_spec({
     "statusColumn": COLUMN_ID,
     "categoryColumn": COLUMN_ID,
     "submissionActor": {"type": "string", "enum": ["owner", "assignee"]},
+    "allowAssigneeSubmit": {"type": "boolean"},
+    "allowOwnerSubmit": {"type": "boolean"},
     "minutes": {"enum": [5, 10, 15, 30]},
     "invitation": INVITATION,
 }, ("assigneeColumn", "keys", "editColumns", "required", "statusColumn"))
@@ -94,6 +99,13 @@ KEYWORD_TABLE = object_spec({
         "workflow": {"required": ["minutes"]},
     }}),
 ])
+
+
+def submission_permissions(workflow):
+    return (
+        workflow.get("allowAssigneeSubmit", workflow.get("submissionActor") == "assignee"),
+        workflow.get("allowOwnerSubmit", True),
+    )
 
 
 def validate_keywords(config):

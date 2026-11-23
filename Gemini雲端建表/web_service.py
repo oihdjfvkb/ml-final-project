@@ -13,13 +13,9 @@ from uuid import uuid4
 
 from gemini import Client
 from main import ( 
-    MODE_GUIDANCE,
     MODES,
-    PLANNER,
+    planning_instructions,
     planning_schema_for_mode,
-    INVITATION_PLANNING,
-    SPLIT,
-    WORKFLOW_KNOWLEDGE,
     answer_post_build_question,
     build_project,
     checked_plan,
@@ -182,9 +178,7 @@ def run_planning_turn(user_id: str, run_id: str, *, locked=False) -> dict:
         }, ensure_ascii=False))]
 
         schema = planning_schema_for_mode(mode)
-        prompt = "\n".join((PLANNER, capability, MODE_GUIDANCE, SPLIT, WORKFLOW_KNOWLEDGE))
-        if mode != "quick":
-            prompt += "\n" + INVITATION_PLANNING
+        prompt = planning_instructions(mode, capability)
         state["draft"] = validated_response( 
             client,
             "planning",
@@ -322,10 +316,8 @@ def start_async_build(user_id, run_id, file_title, callback_url_template, *,
                         st["approvedStatistics"] = st["draft"]["statistics"]
                         st["acceptedUnsupported"] = list(st["draft"]["unsupported"])
                         save()
-                        label, description = MODES[st["mode"]]
-                        capability = f"已選定 {st['mode']}（{label}）。{description}"
                         client = Client(_api_key(), directory / "calls")
-                        generate_build_config(client, st, save, capability)
+                        generate_build_config(client, st, save)
                     require_approved_invitation(st)
                     if "artifact" not in st:
                         artifact = build_project(st["config"], output_root=directory)

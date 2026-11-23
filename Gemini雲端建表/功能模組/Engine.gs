@@ -101,6 +101,14 @@ function rowKey_(row, keyColumns, byId) {
   return JSON.stringify(parts);
 }
 
+function assigneeCanSubmit_(flow) {
+  return flow.allowAssigneeSubmit ?? (flow.submissionActor === 'assignee');
+}
+
+function ownerCanSubmit_(flow) {
+  return flow.allowOwnerSubmit ?? true;
+}
+
 function validateConfig_(config) {
   fieldsOnly_(config, ['mode', 'title', 'columns', 'rows', 'statistics', 'workflow'], '規格');
   requireThat_(Object.keys(capabilities()).includes(config.mode), '不支援的模式');
@@ -160,8 +168,11 @@ function validateConfig_(config) {
     requireThat_(config.workflow === undefined, '快速建表沒有送出或同步設定');
   } else {
     const flow = config.workflow;
-    fieldsOnly_(flow, ['assigneeColumn', 'keys', 'editColumns', 'required', 'statusColumn', 'categoryColumn', 'submissionActor', 'minutes', 'invitation'], '流程');
+    fieldsOnly_(flow, ['assigneeColumn', 'keys', 'editColumns', 'required', 'statusColumn', 'categoryColumn', 'submissionActor', 'allowAssigneeSubmit', 'allowOwnerSubmit', 'minutes', 'invitation'], '流程');
     requireThat_(flow.submissionActor === undefined || ['owner', 'assignee'].includes(flow.submissionActor), '送出角色無效');
+    for (const key of ['allowAssigneeSubmit', 'allowOwnerSubmit']) {
+      requireThat_(flow[key] === undefined || typeof flow[key] === 'boolean', key + ' 須為布林值');
+    }
     requireThat_(byId.has(flow.assigneeColumn) && byId.has(flow.statusColumn) &&
       flow.assigneeColumn !== flow.statusColumn && !config.columns[byId.get(flow.statusColumn)].options &&
       !config.columns[byId.get(flow.statusColumn)].integer, '須指定不同的分配帳號與自由文字狀態欄');
@@ -277,9 +288,7 @@ function statisticsPlan_(plan) {
   return output;
 }
 
-function workflowPlan_(config, masterRows, assignee, childRows, submit) {
-  const byId = new Map(config.columns.map((column, i) => [column.id, i]));
-  const flow = config.workflow;
+function matchAssignedRows_(flow, byId, masterRows, assignee, childRows) {
   const masterIndex = new Map();
   masterRows.forEach((row, index) => {
     if (row.every(isBlank_)) return;
@@ -288,16 +297,25 @@ function workflowPlan_(config, masterRows, assignee, childRows, submit) {
     masterIndex.set(key, {index, row});
   });
   const assigneeIndex = byId.get(flow.assigneeColumn);
-  const statusIndex = byId.get(flow.statusColumn);
   const expected = new Set([...masterIndex].filter(([, item]) => email_(item.row[assigneeIndex]) === assignee)
     .map(([key]) => key));
   const visited = new Set();
-  const result = [];
-  for (const child of childRows) {
+  const matches = childRows.map(child => {
     const key = rowKey_(child, flow.keys, byId);
     requireThat_(!visited.has(key) && expected.has(key) && email_(child[assigneeIndex]) === assignee, '分表資料與分配範圍不符');
     visited.add(key);
-    const target = masterIndex.get(key);
+    return {child, target: masterIndex.get(key)};
+  });
+  requireThat_(visited.size === expected.size && expected.size > 0, '分表紀錄不完整');
+  return matches;
+}
+
+function workflowPlan_(config, masterRows, assignee, childRows, submit) {
+  const byId = new Map(config.columns.map((column, i) => [column.id, i]));
+  const flow = config.workflow;
+  const statusIndex = byId.get(flow.statusColumn);
+  const result = [];
+  for (const {child, target} of matchAssignedRows_(flow, byId, masterRows, assignee, childRows)) {
     const values = flow.editColumns.map(id => {
       const index = byId.get(id);
       return {index, value: checkedValue_(config.columns[index], child[index], submit && flow.required.includes(id))};
@@ -305,6 +323,5 @@ function workflowPlan_(config, masterRows, assignee, childRows, submit) {
     if (!submit && target.row[statusIndex] === '已送出') continue;
     result.push({index: target.index, values});
   }
-  requireThat_(visited.size === expected.size && expected.size > 0, '分表紀錄不完整');
   return result;
 }

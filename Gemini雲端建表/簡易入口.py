@@ -33,6 +33,7 @@ AUTH_GUIDE = ("請用建立表格的 Google 帳號，核對應用程式名稱和
 def deployment_review(config):
     default_scope = "sheet" if config["mode"] == "quick" else "data"
     scopes = {"data": "僅已載入的資料列", "sheet": "整欄，含目前空白列"}
+    column_labels = {column["id"]: column["label"] for column in config["columns"]}
     options = [
         f"・{column['label']}：{'、'.join(column['options'])}（{scopes[column.get('dropdownRows', default_scope)]}）"
         for column in config["columns"] if column.get("options")
@@ -41,17 +42,30 @@ def deployment_review(config):
     statistics = config.get("statistics", [])
     lines += ["", "建表時會顯示的統計項目："]
     for stat in statistics:
-        if stat["type"] == "capacity":
-            lines.append(f"・{stat['label']}（固定 {stat['capacity']}）")
-        else:
-            lines.append("・" + stat["label"])
+        details = []
+        if "groupBy" in stat:
+            details.append(f"依「{column_labels[stat['groupBy']]}」分組")
+        if stat["type"] == "average":
+            details.append(f"平均來源「{column_labels[stat['column']]}」")
+        if "capacity" in stat:
+            details.append(f"總名額 {stat['capacity']}")
+        for condition in stat["filters"]:
+            value = condition["equals"]
+            display_value = "空白" if value is None else json.dumps(value, ensure_ascii=False)
+            details.append(f"「{column_labels[condition['column']]}」等於 {display_value}")
+        summary = f"（{'；'.join(details)}）" if details else ""
+        lines.append(f"・{stat['label']}{summary}")
     if not statistics:
         lines.append("無")
     if config["mode"] != "quick":
-        if config.get("workflow", {}).get("submissionActor") == "assignee":
-            lines += ["", "正式送出：填寫者可在分表勾選整份送出，由背景程式處理。承辦人也可以代送。"]
-        else:
-            lines += ["", "正式送出：承辦人從總表「管理」送出並回寫。"]
+        flow = config.get("workflow", {})
+        assignee = flow.get("allowAssigneeSubmit", flow.get("submissionActor") == "assignee")
+        owner = flow.get("allowOwnerSubmit", True)
+        lines += [
+            "",
+            "填寫者自行送出：" + ("允許，在分表勾選後由背景程式處理。" if assignee else "停用。"),
+            "承辦人送出或代送：" + ("允許，從總表「管理」送出並回寫。" if owner else "停用。"),
+        ]
     return "\n".join(lines)
 
 
@@ -113,10 +127,12 @@ def local_usage_guide(config):
             "核對後按「確認並寄出」，等頁面列出各封結果。個別信件可以從對應填寫者的「寄送邀請」開啟。",
             "填寫者用受邀帳號開啟自己的分表。詳細步驟和寄送紀錄可在雲端使用說明中查看。",
         ])
-        if flow.get("submissionActor") == "assignee":
+        if flow.get("allowAssigneeSubmit", flow.get("submissionActor") == "assignee"):
             lines.append("填寫者在「送出」分頁勾選送出，等狀態顯示已回寫並鎖定。")
-        else:
-            lines.append("填完通知承辦人，由承辦人在總表「管理」按「送出並回寫」。")
+            lines.append("承辦人可在總表「管理」退回已送出的分表，開放整份分表、單一分頁或同頁指定的多格供補正。")
+        if flow.get("allowOwnerSubmit", True):
+            lines.append("承辦人可在總表「管理」按「送出並回寫」。")
+        lines.append("分表填寫期間，可在「管理」調整整份分表、分頁或儲存格的額外鎖定。")
         if config["mode"] == "sync":
             lines.append("需要定時同步時，到「管理」啟用；同步暫存不等於正式送出。")
     if config.get("statistics"):

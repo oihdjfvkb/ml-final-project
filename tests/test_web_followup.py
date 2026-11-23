@@ -8,7 +8,7 @@ import socket
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 APP_DIR = Path(__file__).resolve().parents[1] / "Gemini雲端建表"
 sys.path.insert(0, str(APP_DIR))
@@ -38,6 +38,7 @@ class WebFollowupTests(unittest.TestCase):
             "plan": "依信箱分表收集成績", "answer": "請核對方案及信件。", "changes": "",
             "questions": [], "unsupported": [], "suggestions": [], "statistics": [],
             "invitation": self.invitation,
+            "submission": {"allowAssigneeSubmit": True, "allowOwnerSubmit": False},
         }
         test = self
 
@@ -74,6 +75,62 @@ class WebFollowupTests(unittest.TestCase):
 
     def assertOriginalUnchanged(self):
         self.assertEqual(self.original_bytes, (self.directory / "session.json").read_bytes())
+
+    def test_config_keeps_confirmed_submission_permissions(self):
+        state = copy.deepcopy(self.state)
+        generated = copy.deepcopy(state["config"])
+        generated["workflow"] = {"allowAssigneeSubmit": False, "allowOwnerSubmit": True}
+        client = Mock()
+        client.call.return_value = json.dumps(generated)
+        with patch.object(main, "validate_project") as validate:
+            main.generate_build_config(client, state, lambda: None)
+        for key, value in self.plan["submission"].items():
+            self.assertIs(validate.call_args.args[0]["workflow"][key], value)
+
+    def test_statistics_allow_valid_choices_and_show_them_in_preview(self):
+        labels = {"professor": "教授", "status": "送出狀態", "score": "分數", "revised": "補登分數", "level": "年級"}
+        config = {
+            "mode": "quick", "title": "統計測試",
+            "columns": [{"id": key, "label": label} for key, label in labels.items()],
+            "rows": [],
+            "statistics": [
+                {"label": "未送出筆數", "type": "count", "groupBy": "professor", "filters": [
+                    {"column": "status", "equals": "未送出"}, {"column": "level", "equals": 3},
+                ]},
+                {"label": "已送出平均", "type": "average", "groupBy": "professor", "column": "score",
+                 "filters": [{"column": "status", "equals": "已送出"}]},
+            ],
+        }
+        approved = [
+            {"label": "未送出筆數", "type": "count", "groupBy": "教授", "filters": [
+                {"column": "年級", "equals": 3}, {"column": "送出狀態", "equals": "未送出"},
+            ]},
+            {"label": "已送出平均", "type": "average", "groupBy": "教授", "column": "分數",
+             "filters": [{"column": "送出狀態", "equals": "已送出"}]},
+        ]
+        draft = {**self.plan, "statistics": [{key: stat[key] for key in ("label", "type")} for stat in approved]}
+        main.checked_plan(draft, main.planning_schema_for_mode("sync"))
+        main.validate_config(config, "quick", approved)
+        review = service.deployment_review(config)
+        self.assertIn("依「教授」分組", review)
+        self.assertIn('「送出狀態」等於 "未送出"', review)
+        self.assertIn("平均來源「分數」", review)
+        for index, field, value in (
+            (0, "groupBy", None),
+            (0, "filters", [{"column": "status", "equals": None}, {"column": "level", "equals": 3}]),
+            (1, "column", "revised"),
+        ):
+            with self.subTest(field=field):
+                changed = copy.deepcopy(config)
+                stat = changed["statistics"][index]
+                if value is None:
+                    del stat[field]
+                else:
+                    stat[field] = value
+                main.validate_config(changed, "quick", approved)
+        del config["statistics"][1]["column"]
+        with self.assertRaisesRegex(ValueError, r"statistics\[1\].*column"):
+            main.validate_config(config, "quick", approved)
 
     def test_completed_question_preserves_original_and_is_persisted(self):
         result = service.reply_task("accountA", "original", "如何啟用同步？")

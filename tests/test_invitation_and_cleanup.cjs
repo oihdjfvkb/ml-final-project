@@ -80,6 +80,197 @@ assert.throws(() => mail.context.sendInvitation_(jobId, 0, true, message), /已�
 assert.equal(mail.sent.length, 1, 'Removing the subject ID must not allow duplicate sending');
 assert.ok(mail.props.has('prototype:job:' + jobId));
 
+const submission = harness();
+const {context, job, props} = submission;
+job.config.workflow.allowAssigneeSubmit = true;
+job.config.workflow.allowOwnerSubmit = false;
+props.set('prototype:job:' + jobId, JSON.stringify(job));
+assert.throws(() => context.manageFromMaster('submit', jobId, 0), /不允許承辦人代送/);
+assert.equal(context.masterActionContext_('invite', jobId, 0).group.assignee, recipient);
+assert.equal(context.masterActionContext_('schedule', jobId).job.masterId, 'master-id');
+assert.equal(context.assigneeCanSubmit_(job.config.workflow), true);
+const renderedRows = [];
+const managementSheet = {
+  getMaxRows: () => 100,
+  getRange: () => ({setRichTextValues: rows => renderedRows.push(...rows)}),
+  setFrozenRows() {},
+};
+context.sizeTextColumns_ = () => {};
+context.SpreadsheetApp = {
+  openById: () => ({getSheetByName: () => managementSheet}),
+  newRichTextValue: () => ({
+    setText(text) { this.text = text; return this; },
+    setLinkUrl(url) { this.url = url; return this; },
+    build() { return {text: this.text, url: this.url}; },
+  }),
+  flush() {},
+};
+context.writeMasterActions_(jobId);
+assert.equal(renderedRows[1][2].text, '');
+assert.equal(renderedRows[1][2].url, undefined);
+assert.match(renderedRows[1][1].url, /action=invite/);
+assert.match(renderedRows[1][3].url, /action=return/);
+assert.match(renderedRows[1][4].url, /action=protection/);
+job.config.workflow.allowAssigneeSubmit = false;
+props.set('prototype:job:' + jobId, JSON.stringify(job));
+assert.equal(context.assigneeCanSubmit_(job.config.workflow), false);
+assert.throws(() => context.manageFromMaster('submit', jobId, 0), /不允許承辦人代送/);
+assert.throws(() => context.manageFromMaster('return', jobId, 0), /未啟用填寫者自行送出/);
+assert.doesNotMatch(
+  context.invitationMessage_(jobId, job, submission.group, true, childLink).body,
+  /勾選送出|承辦人在總表確認送出/,
+);
+const legacySubmission = harness();
+assert.equal(legacySubmission.context.masterActionContext_('submit', jobId, 0).group.assignee, recipient);
+assert.equal(legacySubmission.context.assigneeCanSubmit_(legacySubmission.job.config.workflow), true);
+
+const gradeConfig = {
+  ...legacySubmission.job.config,
+  columns: [...legacySubmission.job.config.columns, {id: 'student', label: '學號'}],
+  rows: [['陳教授', recipient, null, null, 'S01'], ['林教授', recipient, null, null, 'S02']],
+  workflow: {...legacySubmission.job.config.workflow, keys: ['student'], required: ['score'], minutes: 10},
+  statistics: [
+    {label: '已送出', type: 'count', groupBy: 'professor', filters: [{column: 'status', equals: '已送出'}]},
+    {label: '未送出', type: 'count', groupBy: 'professor', filters: [{column: 'status', equals: '未送出'}]},
+  ],
+};
+const gradePlan = legacySubmission.context.validateConfig_(gradeConfig);
+assert.ok(gradePlan.rows.every(row => row[3] === '未送出'));
+const gradeStatistics = legacySubmission.context.statisticsPlan_(gradePlan);
+assert.equal(gradeStatistics.length, 4);
+assert.equal(gradeStatistics[0][2], `=COUNTIFS('資料'!D2:D,"=已送出",'資料'!A2:A,"=陳教授")`);
+assert.equal(gradeStatistics[3][2], `=COUNTIFS('資料'!D2:D,"=未送出",'資料'!A2:A,"=林教授")`);
+
+const correction = harness();
+const groupKey = 'prototype:group:' + jobId + ':0';
+const correctionJob = {...correction.job, config: {
+  ...gradeConfig,
+  columns: [...gradeConfig.columns, {id: 'note', label: '評語'}],
+  workflow: {...gradeConfig.workflow, editColumns: ['score', 'note']},
+}};
+correction.props.set('prototype:job:' + jobId, JSON.stringify(correctionJob));
+correction.props.set(groupKey, JSON.stringify({
+  ...correction.group, status: 'complete', delivery: 'sent', assigneeReceipt: true
+}));
+const correctionState = () => JSON.parse(correction.props.get(groupKey));
+const masterRows = [
+  ['陳教授', recipient, 80, '已送出', 'S01', '原評語'],
+  ['林教授', recipient, 90, '已送出', 'S02', null],
+  ['另一教授', 'other@example.invalid', 100, '已送出', 'S03', null],
+];
+const childData = [masterRows[0].slice(), masterRows[1].slice()];
+const sheetEdits = new Map(), extraProtections = [];
+let checked = true, status = '', failReopen = false;
+function mockTab(id, name) {
+  return {
+    getSheetId: () => id,
+    getName: () => name,
+    getProtections: () => extraProtections.filter(item => item.sheetId === id),
+    getRange(row, column, height, width) {
+      const notation = typeof row === 'string' ? row : [row, column, height, width].join(',');
+      const range = {
+        getA1Notation: () => notation,
+        isChecked: () => checked,
+        uncheck: () => { checked = false; },
+        setValue: value => { status = value; },
+        protect: () => {
+          let label;
+          const protection = {
+            sheetId: id,
+            getDescription: () => label,
+            setDescription: value => { label = value; return protection; },
+            getRange: () => range,
+            remove: () => extraProtections.splice(extraProtections.indexOf(protection), 1),
+          };
+          extraProtections.push(protection);
+          return protection;
+        },
+      };
+      return range;
+    },
+  };
+}
+const dataTabs = [{sheet: mockTab(11, '大學部'), rows: 1}, {sheet: mockTab(22, '研究所'), rows: 1}];
+const submitTab = mockTab(33, '送出');
+Object.assign(correction.context, {
+  groupSheets_: () => dataTabs,
+  readGroup_: () => childData,
+  masterContext_: () => ({
+    rows: masterRows,
+    sheet: {getRange: (row, column) => ({setValue: value => { masterRows[row - 2][column - 1] = value; }})},
+  }),
+  privateSheetProtection_: (sheet, _, ranges) => {
+    if (failReopen && sheet.getSheetId() === 11) {
+      failReopen = false;
+      throw Error('中斷於解鎖');
+    }
+    sheetEdits.set(sheet.getSheetId(), Array.from(ranges, range => range.getA1Notation()));
+  },
+  restrictProtection_: () => {},
+  SpreadsheetApp: {
+    flush() {},
+    ProtectionType: {RANGE: 'RANGE'},
+    openById: () => ({getSheetByName: () => submitTab}),
+  },
+  HtmlService: {createHtmlOutput: html => html},
+});
+const returnPage = correction.context.masterActionPage_({action: 'return', job: jobId, group: '0'});
+assert.match(returnPage, /同一分頁，可填多格/);
+assert.match(returnPage, /大學部/);
+new vm.Script(returnPage.match(/<script>([\s\S]*)<\/script>/)[1]);
+const returnToCell = {version: 0, scope: 'cell', sheetId: 11, cells: 'c2、F2, C2\nf2', reason: '=請修正第一筆'};
+assert.throws(() => correction.context.manageFromMaster('return', jobId, 0, {...returnToCell, cells: 'C2、E2'}), /原本可填寫/);
+correction.setActive(recipient);
+assert.throws(() => correction.context.manageFromMaster('return', jobId, 0, returnToCell));
+correction.setActive(owner);
+failReopen = true;
+assert.throws(() => correction.context.manageFromMaster('return', jobId, 0, returnToCell), /中斷於解鎖/);
+assert.equal(correctionState().status, 'returning');
+correction.context.processAssigneeGroup_(jobId, correctionJob, 0);
+assert.match(correction.context.manageFromMaster('return', jobId, 0, {...returnToCell, reason: '重試時不覆寫'}), /已退回/);
+assert.equal(correctionState().status, 'open');
+assert.equal(correctionState().assigneeReceipt, undefined);
+assert.equal(checked, false);
+assert.match(status, /大學部.*C2、F2/);
+assert.match(status, /=請修正第一筆/);
+assert.deepEqual(sheetEdits.get(11), ['C2', 'F2']);
+assert.deepEqual(sheetEdits.get(22), []);
+assert.deepEqual(sheetEdits.get(33), ['A2']);
+assert.deepEqual(masterRows.map(row => row.slice(2, 4)), [[80, '未送出'], [90, '未送出'], [100, '已送出']]);
+assert.match(correction.context.manageFromMaster('return', jobId, 0, {...returnToCell, sheetId: 22}), /維持原設定/);
+assert.deepEqual(sheetEdits.get(22), []);
+
+const changeLock = selection => correction.context.manageFromMaster('protection', jobId, 0, {version: 0, ...selection});
+assert.throws(() => changeLock({...returnToCell, cells: 'C2、B2', operation: 'lock'}), /原本可填寫/);
+assert.equal(extraProtections.length, 0);
+changeLock({...returnToCell, operation: 'lock'});
+changeLock({...returnToCell, operation: 'lock'});
+changeLock({scope: 'sheet', sheetId: 11, operation: 'lock'});
+assert.equal(extraProtections.length, 3);
+changeLock({...returnToCell, cells: 'C2', operation: 'unlock'});
+assert.equal(extraProtections.length, 2);
+changeLock({...returnToCell, operation: 'unlock'});
+assert.equal(extraProtections.length, 1);
+changeLock({scope: 'sheet', sheetId: 11, operation: 'unlock'});
+assert.equal(extraProtections.length, 0);
+assert.throws(() => changeLock({...returnToCell, cells: 'B2', operation: 'unlock'}), /原本可填寫/);
+
+childData[0][2] = 95;
+childData[0][5] = '補正完成';
+checked = true;
+correction.context.processAssigneeGroup_(jobId, correctionJob, 0);
+assert.equal(correctionState().status, 'complete');
+assert.equal(correctionState().submissionVersion, 1);
+assert.equal(correctionState().assigneeReceipt, true);
+assert.deepEqual(masterRows.map(row => row.slice(2, 4)), [[95, '已送出'], [90, '已送出'], [100, '已送出']]);
+assert.equal(masterRows[0][5], '補正完成');
+assert.deepEqual(sheetEdits.get(11), []);
+assert.deepEqual(sheetEdits.get(33), []);
+assert.throws(() => correction.context.manageFromMaster('return', jobId, 0, returnToCell), /版本已更新/);
+assert.match(correction.context.manageFromMaster('return', jobId, 0, {version: 1, scope: 'sheet', sheetId: 22}), /已退回/);
+assert.deepEqual(sheetEdits.get(11), []);
+assert.deepEqual(sheetEdits.get(22), ['2,3,1,', '2,6,1,']);
+
 const cleanup = harness();
 const preview = cleanup.context.previewRevisionCleanup();
 assert.equal(JSON.stringify(preview.ids), JSON.stringify(['master-id', 'child-id', 'guide-id']));
@@ -109,4 +300,4 @@ for (const [name, mutate] of [
 const tampered = harness();
 assert.throws(() => tampered.context.trashRevisionFiles(['master-id', 'unrelated-id', 'guide-id']), /清單已變更/);
 assert.ok([...tampered.files.values()].every(file => !file.trashed));
-console.log('PASS: clean invitation subject, preserved internal IDs, duplicate-send guard, ID-based cleanup after renaming, unrelated files preserved, account/owner/type/ID-list checks, task-specific trigger cleanup');
+console.log('PASS: invitation, scoped locks, interrupted correction, resubmission, and ID-based cleanup');

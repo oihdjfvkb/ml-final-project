@@ -23,16 +23,15 @@ STANDARD = HERE / "功能模組"
 sys.path.insert(0, str(STANDARD))
 
 from cloud import GoogleAPIError, credentials, provision_project, publish
-from keyword_descriptions import describe_keywords, keyword_guide
-from keywords import INVITATION_OVERRIDES, KEYWORD_TABLE, SYSTEM
+from keyword_descriptions import describe_keywords
+from keywords import INVITATION_OVERRIDES, KEYWORD_TABLE, submission_permissions
 from pipeline import build_project, validate_project
 
 
 MODES = {
     "quick": ("建立單表", "可建立欄位、下拉選單、整數限制及統計。沒有分表、寄信或同步。"),
-    "submit": ("分發後收回", "依信箱分檔，可依類別分頁；可批次寄送分表邀請；整份分表確認送出後鎖定並回寫，不支援定時同步。"),
-    "sync": ("分發並持續同步", "依信箱分檔，每個檔案內可依類別分工作表；整份分表一次確認送出，"
-    "鎖定後立即回寫。可批次寄送分表邀請。可每 5、10、15、30 分鐘單向回寫尚未送出的分表。"),
+    "submit": ("分發後收回", "依信箱分檔，可依類別分頁及寄送邀請。可設定整份分表正式送出、回寫及鎖定。不支援定時同步。"),
+    "sync": ("分發並持續同步", "支援分表、邀請及正式送出，另可每 5、10、15、30 分鐘單向回寫尚未送出的分表。"),
 }
 MODE_GUIDANCE = (
     "先指出所選模式做不到的具體功能。若其他模式能滿足這項需求，說明適合哪個模式及原因，"
@@ -42,29 +41,49 @@ MODE_GUIDANCE = (
     + "\n".join(f"・{label}：{description}" for label, description in MODES.values())
 )
 SPLIT = (
-    "分表必須有至少一筆使用者提供的資料，每列一個有效負責人信箱。配對鍵可以是複合鍵，"
-    "不需新增一個顯示欄。分配信箱、配對鍵、類別及送出狀態不可列入可編輯欄位。"
+    "分表必須有至少一筆使用者提供的資料，每列一個有效負責人信箱。每個任務最多 12 份分表。"
+    "同一信箱的資料放在同一份分表檔案，可依類別分成多個工作表。"
+    "配對鍵必須在整份總表唯一，可組合多個現有欄位，不需新增顯示欄。分配信箱、配對鍵、類別及送出狀態不可列入可編輯欄位。"
     "必填欄須是可編輯欄位。邀請信列出的欄位也不可包含可編輯欄位。"
     "只由分表回寫總表，不直接修改既有表的分配名單；修改名單須另建新版，既有填寫結果不會自動搬移。承辦人在總表「管理」分頁可逐封寄送邀請，"
     "或使用「寄送所有待寄邀請」，預覽建表前已確認的信件後，分別寄出並分享各自的分表。"
-    "建表時不寄信。批次寄送是管理操作，沒有額外 JSON 欄位。承辦人也能從「管理」代送及啟用同步。"
-    "若要求填寫者自行送出，設為 assignee：填寫者在分表勾選整份送出，"
-    "背景程式以約一分鐘排程檢查、鎖定及回寫；承辦人仍可代送。未要求自行送出則預設 owner。"
-    "定時回寫暫存與正式送出是不同動作。若要求逐筆送出、退回或第二階段鎖定，目前不支援。"
+    "建表時不寄信。批次寄送是管理操作，沒有額外 JSON 欄位。持續同步由承辦人從「管理」啟用，間隔只能是 5、10、15、30 分鐘。"
+    "正式送出有兩個獨立設定：allowAssigneeSubmit（填寫者自行送出，預設 false）及"
+    "allowOwnerSubmit（承辦人送出或代送，預設 true）。請分別確認兩個權限，並保留未要求變更的值。"
+    "只要求「教授可以自行送出」時，只啟用 allowAssigneeSubmit；只要求「系辦不能代送」時，只停用 allowOwnerSubmit。"
+    "只有明確要求「只能由填寫者送出」時，才同時啟用填寫者、停用承辦人。兩項可同時停用，此時不提供正式送出，仍可填寫及依模式同步。"
+    "填寫者在分表勾選整份送出後，由約一分鐘的背景排程處理；停用承辦人代送時，系統移除入口並拒絕此操作。"
+    "定時回寫暫存與正式送出是不同動作。逐筆正式送出及第二階段鎖定目前不支援。"
+    "分表的內建送出狀態是「未送出」或「已送出」。定時回寫後仍未正式送出的資料，其狀態仍是「未送出」。"
+    "例如使用者要依教授統計兩種送出狀態，可用兩個 count，各依教授分組並篩選對應狀態。"
+    "若統計的是自訂欄位，依使用者指定的欄位和值設定，可計算符合條件的空白值。"
     "每個任務只有一份總表且只有一個資料分頁；依類別分頁只適用於分表。"
     "如需分開的大學部與研究所總表，可建議分開建立兩個獨立任務，說清楚兩個任務不會彼此彙整。"
 )
+POST_BUILD_MANAGEMENT = (
+    "建表後的「管理」操作依需求才說明。填寫中可調整額外鎖定。已送出且允許填寫者自行送出才可退回補正；"
+    "若使用者只問可行性，依已選的送出權限回答，不為假設情境更改權限。"
+    "兩項操作可選整份分表、一個資料分頁或同一分頁的多個可填寫儲存格，例如 C2、D4。一次選格不能跨分頁。"
+    "一次正式送出只可退回一次。退回後立即改為未送出，不能再退回來追加其他格。"
+    "跨分頁補正可選整份分表，這會開放其他原可填寫欄位；使用者未採用時只作為替代說明。"
+    "固定欄位不能解鎖；已送出的分表須走退回補正，填寫者在原分表修正後再送出整份分表。"
+    "有要求時說明承辦人要在「管理」操作的步驟，包括啟用定時同步；勿描述成建表時已執行。"
+)
 WORKFLOW_KNOWLEDGE = (
-    "系辦流程參考（僅需求知識）：填寫者可逐筆或在分頁預覽後批次送出；承辦人另外處理提醒、"
-    "退回及最終鎖定。逐筆回寫要先確認來源名單和項目 ID，零分有效，空白未填；重試需保留已完成進度。"
-    "這些是理解情境的參考，只有本模式明列的功能才可承諾。"
     "若同人負責多類項目，可建議依類別分頁；同一編號跨區重複，說明用複合鍵避免回寫錯列；"
-    "承辦人要追進度時，可建議統計已送出筆數；兩者同時需要時，說明定時同步與正式送出的差別。"
+    "承辦人要追進度時，可建議按所需欄位分組統計已送出筆數；若同時需要看填寫中的資料，說明定時同步與正式送出的差別。"
     "選用分發後收回或分發並持續同步時，若有多位教授、評審或巡檢人員要同一時間收到分表，"
     "可建議承辦人用「管理」的「寄送所有待寄邀請」，預覽各人的信件後一次確認，省去逐封開啟的操作。"
     "若收件者要分不同時段通知，應說明可逐封確認寄送。"
-    "在單表模式遇到分表及批次邀請需求，依模式功能對照建議適合的分表模式。"
     "每項可選建議要說清楚適用條件和能省掉哪一步，且不得重複使用者已要求的功能。"
+)
+STATISTICS_GUIDANCE = (
+    "可統計資料筆數、數值欄平均、剩餘名額及固定總名額。筆數、平均、剩餘名額都可依一個欄位分組，"
+    "並加上多個必須同時成立的等值條件。分組列取自建表時已載入的非空白分類值。固定總名額獨立顯示，不做分組或篩選。"
+    "count 計算資料列筆數，不支援計算不重複的人數或分表數；若無篩選及分組，使用第一欄的非空白筆數。"
+    "原需求沒有固定欄位順序時，應將每筆都有值的欄位排在第一欄。"
+    "若要統計某欄空白的資料，可建議用分組或其他條件排除未使用的空白列。"
+    "是否分組、篩選哪些值及用哪個欄位算平均，皆依使用者需求。例子和建議經確認後才加入方案。"
 )
 PLANNER = (
     "你是 Google 試算表需求助手。以繁體中文在 plan 寫出具體方案，包含使用者已提供的欄位、"
@@ -77,10 +96,11 @@ PLANNER = (
     "使用者最新原話優先，舊方案僅供參考。一般文字欄位維持自由輸入，身分不等於身分證字號。"
     "像『要不要參加』只描述要記錄的資料。如果沒有指定選項及是否要下拉，可推薦一組選項但須在 questions 詢問是否採用，"
     "或明確規劃保留文字輸入；不可把未確認選項寫成已確定的下拉。"
-    "下拉選單預設：單表保留空白列供後續填寫；分表模式只套已載入的資料列。只在使用者要求變更時調整。"
+    "下拉選單可指定整欄（含目前空白列）或僅套用已載入的資料列；未指定時單表預設整欄，分表模式預設已載入列。"
+    "整數範圍可含上下限，例如成績 0 到 100。是否必填須另行確認；分表模式可在正式送出時檢查指定欄位必填。"
     "平台固定為 Google 試算表，不詢問要用何種資料庫；表單前端、滿額拒絕及候補遞補不支援。"
-    "統計 count 只能算資料筆數，不支援不重複人數或分表數。統計要寫出實際條件。"
-    "把 plan 中每個承諾顯示的統計項逐一列入 statistics，使用相同名稱。"
+    "每個任務最多 40 個資料欄位、300 筆初始資料及 30 個統計設定。"
+    "在 plan 說明每項統計的分組、篩選條件與平均來源。statistics 只記錄相同的名稱、類型和適用的名額。"
     "只用名額計算剩餘時填 remaining；若承諾另外顯示總名額，須再列一筆 capacity。"
     "沒有問題或不支援項目時填空陣列。不要宣稱已建表。"
     "資料欄寬與換行由程式自動處理；不用詢問欄寬，也不要承諾能自訂像素。"
@@ -88,10 +108,10 @@ PLANNER = (
     "在 suggestions 最多提出兩項建議，優先說明能解決限制的模式或替代方案。沒有合適建議就留空。"
     "建議不算待確認問題，也不可加入 plan，除非使用者明確採用。"
     "即使沒有待確認問題，也可提出一項有用的新建議；具體交代怎麼做和能省哪一步，沒有就省略。"
-    "若使用者有提問，先在 answer 用白話直接回答；回答不能被當作已接受的設定。"
+    "若使用者有提問，在 answer 用白話直接回答，勿重述 plan；純規劃或修改未提問時，answer 留空。回答不能被當作已接受的設定。"
     "若最新訊息與表格無關，沿用原有方案、統計及待確認項目，changes 留空，只在 answer 簡短說明方案未變；不要恭維或重述設定。"
     "plan 仍須保存完整有效方案供建表，不可漏掉未變更的項目。"
-    "如果與上一份方案有差異，在 changes 只寫新增、刪除或修改項目；單純回答提問且需求沒變時留空。"
+    "changes 只寫相對上一份方案的新增、刪除或修改。沒有上一份方案或需求沒變時留空。"
     "不要改寫已說過且未變動的建議；使用者主動要求重述時可在 answer 回答。"
 )
 PLANNING_SCHEMA = {
@@ -121,19 +141,20 @@ PLANNING_SCHEMA = {
     "additionalProperties": False,
 }
 GENERATOR = (
-    "根據使用者原話及已確認方案輸出完整設定，保留使用者的中文欄名與資料；使用英文欄位 ID。"
-    "未提供的值填 null；不要新增資料列、選項或功能。若欄位無限制，省略 options 與 integer。"
-    "只有使用者明確指定或採用下拉選單的欄位才能用 options；不要從既有資料推斷選單，也不要套用尚未採用的建議。"
-    "除非已確認要調整下拉套用範圍，否則省略 dropdownRows。它只能用於有 options 的欄位；data 是已載入列，sheet 是整欄（不含標題）。"
-    "average 必須用 column 指定來源。remaining 必須有 capacity；多個統計條件全部成立。"
-    "依核准的統計清單逐項保留名稱、類型與名額；顯示固定總名額使用 capacity 類型，filters 為空。"
-    "groupBy 應為既有欄位 ID，沒有分組就省略。送出狀態欄為系統文字欄，不設下拉選項。"
-    "分表模式請將已核准的邀請信主旨、內文和 recipientOverrides 逐字放入 workflow.invitation，保留已確認的措辭及換行。"
-    "逐封及批次邀請共用 workflow.invitation，批次寄送由承辦人發起，不新增設定鍵。"
-    "保留核准的邀請信變數原文。{{欄位:欄名}} 與 {{清單:欄名｜欄名}} 的欄名必須符合 columns 的 label 並指向固定資料欄位。"
-    "內文已含清單變數時無須另外填 invitation.itemColumns。"
-    "共用文案勿寫死個人的資料。保留個別文案中已核准的稱呼和措辭。表格名稱、分表網址及送出說明由程式加入，不在信件主旨顯示內部任務識別碼。"
-    "若收到 Python 格式或功能驗證回饋，修正指定位置並重新輸出完整 JSON，保留其餘已確認需求。"
+    "依使用者原話及已確認方案輸出完整 JSON。保留欄名、資料及已約定的欄位順序；欄位 ID 用英文。"
+    "沒有提供資料列時，rows 留空；資料列內未提供的值填 null。勿補造資料、選項或採用未確認的建議。"
+    "自由輸入欄省略 options 和 integer。僅在選單和選項明確確認後設定 options，不從初始資料推斷。"
+    "只有已確認變更下拉範圍時才填 dropdownRows。"
+    "沿用核准統計的名稱、類型、分組、篩選、平均來源及名額。在 column、groupBy 和 filters[].column 引用對應的欄位 ID，保留篩選原值。"
+    "無條件的全表筆數使用第一欄的非空白值；未約定欄位順序時，優先把每筆都有值的欄放第一欄。"
+    "收到驗證回饋時修正指定問題，重新輸出完整 JSON，保留其餘確認內容。"
+)
+SPLIT_GENERATOR = (
+    "同一信箱的資料歸同一分表，配對鍵在總表中須唯一，可用現有欄位組合。"
+    "分配信箱、配對鍵、類別及送出狀態不可編輯；送出狀態使用「未送出」及「已送出」文字，不設下拉選單。"
+    "兩個送出權限沿用核准值。舊方案未記錄時依需求設定，預設填寫者關閉、承辦人開啟。"
+    "邀請信沿用已核准的主旨、內文、換行、變數與個別文案。共用文案勿寫死個人的資料。"
+    "啟用同步、逐封或批次寄信、退回補正及調整鎖定均由承辦人操作，勿新增額外設定鍵。"
 )
 
 INVITATION_VARIABLES = (
@@ -159,6 +180,7 @@ INVITATION_PLANNING = (
     "若使用者指定文案，照其原文；若只修改某一部分，保留其他句子。"
     "寄送主旨由程式加上表格名稱，不需在預設主旨中重複加入；不顯示內部任務識別碼。"
     "送出說明及已要求列出的負責項目由程式加入。沒有個人化需求就沿用共用文案。"
+    "預設邀請信只引導填寫，正式送出的操作由程式依各項權限補上。兩項都停用時，文案不得要求正式送出。"
     + INVITATION_EDITING + INVITATION_VARIABLES +
     "使用者明確要求帶入各自的信箱、教授姓名等資料時，使用對應變數，勿寫死個資、捏造姓名或改成「Gmail 專用」。"
     "若不確定使用者要加入固定字樣還是帶入資料，先在 questions 釐清。"
@@ -172,7 +194,16 @@ def planning_schema_for_mode(mode):
         return PLANNING_SCHEMA
     return {
         **PLANNING_SCHEMA,
-        "properties": {**PLANNING_SCHEMA["properties"], "invitation": {
+        "properties": {**PLANNING_SCHEMA["properties"], "submission": {
+            "type": "object",
+            "description": "分別列出方案採用的填寫者自行送出與承辦人送出權限。",
+            "properties": {
+                "allowAssigneeSubmit": {"type": "boolean"},
+                "allowOwnerSubmit": {"type": "boolean"},
+            },
+            "required": ["allowAssigneeSubmit", "allowOwnerSubmit"],
+            "additionalProperties": False,
+        }, "invitation": {
             "type": "object",
             "properties": {
                 "subject": {"type": "string", "minLength": 1, "maxLength": 120},
@@ -182,8 +213,15 @@ def planning_schema_for_mode(mode):
             "required": ["subject", "body"],
             "additionalProperties": False,
         }},
-        "required": [*PLANNING_SCHEMA["required"], "invitation"],
+        "required": [*PLANNING_SCHEMA["required"], "invitation", "submission"],
     }
+
+
+def planning_instructions(mode, capability):
+    sections = [PLANNER, capability, MODE_GUIDANCE, STATISTICS_GUIDANCE]
+    if mode != "quick":
+        sections.extend((SPLIT, POST_BUILD_MANAGEMENT, WORKFLOW_KNOWLEDGE, INVITATION_PLANNING))
+    return "\n".join(sections)
 
 
 def schema_for_mode(mode):
@@ -198,6 +236,8 @@ def schema_for_mode(mode):
         schema["required"].append("workflow")
         properties["rows"]["minItems"] = 1
         workflow = properties["workflow"]
+        workflow["properties"].pop("submissionActor")
+        workflow["required"].extend(["allowAssigneeSubmit", "allowOwnerSubmit"])
         if mode == "submit":
             workflow["properties"].pop("minutes")
         else:
@@ -339,9 +379,8 @@ def planning_prompt(draft, gui, *, invitation_confirmed=False):
 def plan_interactively(client, state, save, capability, *, resuming=False, gui=False):
     split = state["mode"] != "quick"
     schema = planning_schema_for_mode(state["mode"])
-    prompt = "\n".join((PLANNER, capability, MODE_GUIDANCE, SPLIT, WORKFLOW_KNOWLEDGE))
+    prompt = planning_instructions(state["mode"], capability)
     if split:
-        prompt += "\n" + INVITATION_PLANNING
         if "approvedPlan" in state and (
             not state.get("confirmedInvitation") or state["confirmedInvitation"] != state.get("approvedInvitation")
         ):
@@ -414,6 +453,10 @@ def print_plan(draft, previous, *, show_invitation=False):
         print("\n方案更新\n" + draft["changes"].strip())
     elif draft["plan"] != previous.get("plan") and "changes" not in draft:
         print("\n目前規劃\n" + draft["plan"])
+    if draft.get("submission") and draft["submission"] != (previous or {}).get("submission"):
+        assignee, owner = submission_permissions(draft["submission"])
+        print("\n送出權限\n填寫者自行送出：" + ("允許" if assignee else "停用")
+              + "\n承辦人送出或代送：" + ("允許" if owner else "停用"))
     invitation = draft.get("invitation")
     if invitation is not None and (show_invitation or invitation != (previous or {}).get("invitation")):
         print("\n建表前核對邀請信\n" + format_invitation_review(invitation))
@@ -554,9 +597,9 @@ def answer_post_build_question(directory, state, question, client):
               "即使判定要改表，也要等使用者在入口同意另建新版。"
               "新版不會修改既有試算表，也不會自動搬移舊表中後來填寫的資料。"
               "離題時簡短回到表格主題。\n"
-              f"目前模式：{MODES[state['mode']][0]}。\n{MODE_GUIDANCE}\n{SPLIT}")
+              f"目前模式：{MODES[state['mode']][0]}。\n{MODE_GUIDANCE}\n{STATISTICS_GUIDANCE}")
     if state["mode"] != "quick":
-        prompt += "\n" + INVITATION_EDITING + INVITATION_VARIABLES
+        prompt += "\n".join(("", SPLIT, POST_BUILD_MANAGEMENT, INVITATION_EDITING + INVITATION_VARIABLES))
     request = json.dumps({"已核准方案": state.get("approvedPlan", ""),
                           "建表設定": config, "最近的建表後對話": history[-12:],
                           "使用者最新訊息": question}, ensure_ascii=False)
@@ -581,23 +624,33 @@ def post_build_chat(directory, state, args):
     print("\n提問回復\n" + result["answer"].strip(), flush=True)
 
 
-def generate_build_config(client, state, save, capability):
+def generate_build_config(client, state, save):
     mode = state["mode"]
     schema = schema_for_mode(mode)
-    generation_capability = capability + ("\n" + SPLIT if mode != "quick" else "")
-    prompt = SYSTEM + "\n" + GENERATOR + "\n" + generation_capability + "\n欄位用途\n" + keyword_guide(schema)
+    approved_submission = (state.get("draft") or {}).get("submission")
+    prompt = GENERATOR if mode == "quick" else "\n".join((GENERATOR, SPLIT_GENERATOR))
     messages = [("user", json.dumps({
         "mode": mode, "使用者原話": state["userTurns"], "已確認方案": state["approvedPlan"],
         "使用者已接受不實作的限制": state.get("acceptedUnsupported", []),
         **({"核准的統計清單": state["approvedStatistics"]} if "approvedStatistics" in state else {}),
         **({"已核准的邀請信": state["approvedInvitation"]} if "approvedInvitation" in state else {}),
+        **({"已核准的送出權限": approved_submission} if approved_submission is not None else {}),
         **({"原核准方案（僅供比對）": state["priorApprovedPlan"]} if "priorApprovedPlan" in state else {}),
     }, ensure_ascii=False))]
+    def validate(value):
+        if mode != "quick" and isinstance(value, dict) and isinstance(value.get("workflow"), dict):
+            workflow = value["workflow"]
+            if approved_submission is not None:
+                workflow.update(approved_submission)
+            if "submissionActor" in workflow:
+                raise ValueError("$.workflow：新設定請使用兩個送出權限欄位，移除 submissionActor")
+            if any(type(workflow.get(key)) is not bool for key in ("allowAssigneeSubmit", "allowOwnerSubmit")):
+                raise ValueError("$.workflow：須分別指定填寫者自行送出與承辦人代送的布林值")
+        validate_config(value, mode, state.get("approvedStatistics"), state.get("approvedInvitation"))
+
     state["config"] = validated_response(
         client, "config", prompt, messages, schema,
-        lambda value: validate_config(
-            value, mode, state.get("approvedStatistics"), state.get("approvedInvitation")
-        ), state, save,
+        validate, state, save,
     )
     save()
 
@@ -630,7 +683,7 @@ def run_session(directory, args):
         capability = f"已選定 {mode}（{label}）。{description}"
         if not plan_interactively(client, state, save, capability, resuming=bool(args.resume), gui=args.gui):
             return
-        generate_build_config(client, state, save, capability)
+        generate_build_config(client, state, save)
     cloud_action = args.deploy_web or args.create_script_project or args.deploy
     if "artifact" not in state or cloud_action:
         require_approved_invitation(state)
@@ -670,7 +723,7 @@ def run_session(directory, args):
               "請在專案設定連結 OAuth 用戶端所在的標準 Cloud 專案，並設定 PROTOTYPE_ADMIN_EMAIL。"
               "完成後用同一個任務資料夾加上 --deploy 續跑。")
     if args.deploy:
-        if state["config"].get("workflow", {}).get("submissionActor") == "assignee":
+        if submission_permissions(state["config"].get("workflow", {}))[0]:
             raise ValueError("填寫者自行送出請使用 --deploy-web")
         previous = state.get("cloud", {})
         script_id = (args.script_id or previous.get("scriptId")

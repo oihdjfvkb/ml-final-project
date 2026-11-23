@@ -373,6 +373,11 @@ function renderState(data) {
   log.scrollTop = log.scrollHeight;
   if (!data) log.textContent = '請在下方輸入想建立的試算表需求…';
   byId('planArea').textContent = draft?.plan || '尚未產生規劃方案。';
+  if (draft?.submission) {
+    const {allowAssigneeSubmit, allowOwnerSubmit} = draft.submission;
+    byId('planArea').textContent += '\n\n送出權限\n填寫者自行送出：' + (allowAssigneeSubmit ? '允許' : '停用')
+      + '\n承辦人送出或代送：' + (allowOwnerSubmit ? '允許' : '停用');
+  }
   fillPlanNotes('questionArea', '想請你確認的問題', draft?.questions || []);
   fillPlanNotes('changesArea', '方案更新', draft?.changes?.trim() ? [draft.changes] : []);
   fillPlanNotes('suggestionsArea', '可選改善（預設不套用）', draft?.suggestions || []);
