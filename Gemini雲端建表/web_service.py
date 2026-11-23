@@ -290,7 +290,7 @@ def start_async_build(user_id, run_id, file_title, callback_url_template, *,
             callback_secret = state.get("webCallbackSecret") or secrets.token_urlsafe(24)
             callback_url = callback_url_template.replace("__SECRET__", callback_secret)
             validate_web_callback(callback_url)
-            authorization = get_user_authorization(user_id)
+            authorization = get_user_authorization(user_id, expected_email=owner_email)
             state["webCallbackSecret"] = callback_secret
             state["fileTitle"] = title
         else:

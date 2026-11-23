@@ -1,5 +1,9 @@
 function doGet(event) {
-  if (!isWebOwner_()) return HtmlService.createHtmlOutput('<p>請使用承辦人帳號開啟。</p>');
+  if (!isWebOwner_()) return HtmlService.createHtmlOutput(`
+    <meta charset="utf-8">
+    <h1>無法使用目前的 Google 帳號開啟</h1>
+    <p>瀏覽器可能選用了其他 Google 帳號。請回到建表助手核對建表信箱。</p>
+    <p>切換到建表帳號後，再次開啟原本的授權連結。也可將連結貼到無痕視窗，只登入該帳號後重試。</p>`);
   const params = (event && event.parameter) || {};
   if (params.action === 'revisionCleanup') return revisionCleanupPage_();
   if (params.action) return masterActionPage_(params);

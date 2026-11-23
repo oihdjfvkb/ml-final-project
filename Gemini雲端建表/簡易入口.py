@@ -604,7 +604,8 @@ class Window:
                 self.append(f"無法開啟本機完成通知：{exc}\n")
                 return
             self.append(
-                AUTH_GUIDE + "若畫面仍停在授權提示，請重新整理一次。"
+                AUTH_GUIDE + "這一步需要第一次授權使用的 Google 帳號。"
+                "若畫面仍停在授權提示，請重新整理一次。"
                 "完成時會顯示分表數和總表連結。\n"
             )
             launch_url = url + "?" + urlencode({"localCallback": callback})

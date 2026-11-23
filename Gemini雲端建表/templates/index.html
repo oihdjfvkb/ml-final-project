@@ -43,6 +43,8 @@
     .alert { padding: 10px 12px; border-radius: 6px; background: #eff6ff; border-left: 4px solid var(--primary); margin: 10px 0; white-space: pre-wrap; font-size: 0.88rem; }
     .alert-warn { background: #fef2f2; border-left-color: #dc2626; color: #991b1b; }
     .alert-ok { background: #f0fdf4; border-left-color: #16a34a; color: #166534; }
+    .account-notice { max-width: 1320px; margin: 12px auto 0; padding: 0 12px; }
+    .account-notice .alert { white-space: normal; margin: 0; }
   </style>
 </head>
 <body>
@@ -63,10 +65,16 @@
     <div class="card" style="text-align:center;">
       <h2>歡迎使用 AI 雲端建表</h2>
       <p style="color:#4b5563;">登入後系統將自動隔離您的任務紀錄，並直接把試算表建立在您的 Google 雲端硬碟中。</p>
+      <p>請選擇要存放試算表的 Google 帳號。後續 Google 建表授權也要使用同一個信箱。</p>
       <a href="/login" class="btn" style="margin-top:10px;">使用 Google 帳號登入並授權</a>
     </div>
   </div>
 {% else %}
+  <aside class="account-notice">
+    <div class="alert">本次建表帳號 <strong id="buildAccount">{{ user.email }}</strong>。
+      <a href="/login">變更網站登入帳號</a>
+    </div>
+  </aside>
   <div class="container">
     <!-- 左欄：需求輸入與對話 -->
     <div class="card">
@@ -427,8 +435,18 @@ function renderProgress(data) {
   if (p.status === 'running') {
     box.innerHTML = `<div class="alert">⏳ ${escapeHtml(p.message)}</div>`;
   } else if (p.status === 'awaiting_auth') {
-    box.innerHTML = `<div class="alert"><strong>⚠️ 需要最後一步授權：</strong><br>${escapeHtml(p.message)}<br><br>
-      <a href="${p.launchUrl}" target="_blank" class="btn">前往 Google 完成建表授權</a></div>`;
+    const email = document.getElementById('buildAccount')?.textContent?.trim();
+    const account = email ? `請使用 <strong>${escapeHtml(email)}</strong> 完成授權。若 Google 授權頁顯示不同帳號，請先切換到這個信箱。` :
+      '請使用登入網站的同一個 Google 帳號。若 Google 授權頁顯示不同帳號，請先切換。';
+    const help = document.getElementById('authorizationAccountHelp');
+    const wasOpen = help?.open && help.dataset?.runId === data.runId;
+    box.innerHTML = `<div class="alert"><strong>第二次 Google 授權</strong><br>
+      ${account}<br>${escapeHtml(p.message)}<br><br>
+      <a href="${escapeHtml(p.launchUrl)}" target="_blank" rel="noopener" class="btn">前往 Google 完成建表授權</a>
+      <details id="authorizationAccountHelp" data-run-id="${escapeHtml(data.runId)}"${wasOpen ? ' open' : ''}>
+        <summary>遇到帳號問題？</summary>
+        若 Google 授權頁使用的帳號和網站的建表帳號不同，可能會顯示「需要存取權」或拒絕授權。請切換到建表帳號後重開原連結，或在只登入該帳號的無痕視窗開啟。
+      </details></div>`;
   } else if (p.status === 'error' && p.recovery === 'apps_script_access') {
     box.innerHTML = `<div class="alert alert-warn">
       <strong>Google 拒絕這次 Apps Script 部署。</strong>

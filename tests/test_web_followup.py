@@ -17,6 +17,7 @@ if local_dependencies.is_dir():
     sys.path.insert(0, str(local_dependencies))
 
 import main
+import web_auth
 import web_service as service
 from app import app
 
@@ -75,6 +76,41 @@ class WebFollowupTests(unittest.TestCase):
 
     def assertOriginalUnchanged(self):
         self.assertEqual(self.original_bytes, (self.directory / "session.json").read_bytes())
+
+    def test_login_prompts_for_account_selection(self):
+        flow = Mock()
+        flow.authorization_url.return_value = ("https://accounts.google.com/test", "state")
+        with patch.object(web_auth, "_build_flow", return_value=flow):
+            web_auth.get_google_login_url("https://localhost/auth/callback")
+        self.assertEqual(flow.authorization_url.call_args.kwargs["prompt"], "select_account consent")
+
+    def test_home_shows_build_account_before_starting_task(self):
+        client = app.test_client()
+        with client.session_transaction(base_url="https://localhost") as session:
+            session["user"] = {"user_id": "accountA", "email": "owner@example.invalid"}
+        html = client.get("/", base_url="https://localhost").get_data(as_text=True)
+        self.assertIn('<strong id="buildAccount">owner@example.invalid</strong>', html)
+        self.assertIn("變更網站登入帳號", html)
+        self.assertNotIn("若瀏覽器中的 Google 帳號不同", html)
+
+    def test_deployment_authorization_checks_google_account(self):
+        token_dir = self.outputs / "tokens"
+        token_dir.mkdir()
+        (token_dir / "accountA.json").touch()
+        credentials = Mock(token="offline-token", expired=False)
+        with (
+            patch.object(web_auth, "TOKEN_DIR", token_dir),
+            patch.object(web_auth.Credentials, "from_authorized_user_file", return_value=credentials),
+            patch.object(web_auth, "_google_profile") as google_profile,
+        ):
+            google_profile.return_value = {"sub": "accountB", "email": "other@example.invalid", "email_verified": True}
+            with self.assertRaisesRegex(ValueError, "授權帳號與網站登入帳號不符"):
+                web_auth.get_user_authorization("accountA", expected_email="owner@example.invalid")
+            google_profile.return_value = {"sub": "accountA", "email": "Owner@example.invalid", "email_verified": True}
+            self.assertEqual(
+                web_auth.get_user_authorization("accountA", expected_email="owner@example.invalid"),
+                ("offline-token", "offline-token"),
+            )
 
     def test_config_keeps_confirmed_submission_permissions(self):
         state = copy.deepcopy(self.state)

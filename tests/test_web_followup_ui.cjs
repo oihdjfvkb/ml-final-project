@@ -64,6 +64,24 @@ async function main() {
     assert.equal(h.get('btnReply').disabled, true);
     assert.equal(h.get('btnRevise').hidden, true);
   }
+  h.get('buildAccount').textContent = 'owner@example.invalid';
+  const authorization = {...draft, progress: {
+    status: 'awaiting_auth', message: '請前往 Google 授權。', launchUrl: 'https://script.google.com/macros/s/test/exec',
+  }};
+  h.run(`renderState(${JSON.stringify(authorization)})`);
+  assert.match(h.get('statusBox').innerHTML, /第二次 Google 授權/);
+  assert.match(h.get('statusBox').innerHTML, /owner@example\.invalid/);
+  assert.match(h.get('statusBox').innerHTML, /顯示不同帳號，請先切換到這個信箱/);
+  assert.doesNotMatch(h.get('statusBox').innerHTML, /alert-warn/);
+  assert.match(h.get('statusBox').innerHTML, /<details id="authorizationAccountHelp" data-run-id="original">/);
+  assert.match(h.get('statusBox').innerHTML, /需要存取權/);
+  assert.match(h.get('statusBox').innerHTML, /和網站的建表帳號不同/);
+  assert.match(h.get('statusBox').innerHTML, /無痕視窗/);
+  const accountHelp = h.get('authorizationAccountHelp');
+  accountHelp.open = true;
+  accountHelp.dataset = {runId: 'original'};
+  h.run(`renderState(${JSON.stringify(authorization)})`);
+  assert.match(h.get('statusBox').innerHTML, /data-run-id="original" open>/);
   h.run(`renderState(${JSON.stringify(completed)})`);
   assert.equal(h.get('btnReply').disabled, false);
   assert.equal(h.get('btnRevise').hidden, false);
@@ -115,6 +133,10 @@ async function main() {
   const callback = 'https://test.invalid/api/callback/a/b/secret';
   const server = vm.createContext({EXPECTED_WEB_CALLBACK: callback, HtmlService: {createHtmlOutput: text => text}});
   vm.runInContext(source, server);
+  vm.runInContext('isWebOwner_ = () => false', server);
+  const wrongAccount = vm.runInContext('doGet({})', server);
+  assert.match(wrongAccount, /瀏覽器可能選用了其他 Google 帳號/);
+  assert.match(wrongAccount, /開啟原本的授權連結/);
   vm.runInContext('isWebOwner_ = () => true', server);
   const html = vm.runInContext(`doGet({parameter:{localCallback:${JSON.stringify(callback)}}})`, server);
   assert.ok(!html.includes('回到本機建表視窗'));

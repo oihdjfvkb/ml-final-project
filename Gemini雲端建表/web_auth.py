@@ -45,14 +45,23 @@ def _build_flow(redirect_uri: str, state: str = None) -> Flow:
     )
 
 
-def get_google_login_url(redirect_uri: str) -> tuple[str, str]:
+def get_google_login_url(redirect_uri: str) -> tuple[str, str, str | None]:
     flow = _build_flow(redirect_uri)
     auth_url, state = flow.authorization_url(
         access_type="offline",
         include_granted_scopes="true",
-        prompt="consent",
+        prompt="select_account consent",
     )
     return auth_url, state, getattr(flow, "code_verifier", None)
+
+
+def _google_profile(token: str) -> dict:
+    request = Request(
+        "https://openidconnect.googleapis.com/v1/userinfo",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    with urlopen(request, timeout=20) as response:
+        return json.load(response)
 
 
 def complete_google_login(
@@ -68,12 +77,7 @@ def complete_google_login(
     flow.fetch_token(authorization_response=authorization_response)
     creds = flow.credentials
 
-    req = Request(
-        "https://openidconnect.googleapis.com/v1/userinfo",
-        headers={"Authorization": f"Bearer {creds.token}"},
-    )
-    with urlopen(req, timeout=20) as resp:
-        profile = json.loads(resp.read().decode("utf-8"))
+    profile = _google_profile(creds.token)
 
     user_id = profile["sub"]
     TOKEN_DIR.mkdir(parents=True, exist_ok=True)
@@ -86,14 +90,22 @@ def complete_google_login(
     }
 
 
-def get_user_authorization(user_id: str) -> tuple[str, str]:
+def get_user_authorization(user_id: str, *, expected_email: str = "") -> tuple[str, str]:
     token_path = TOKEN_DIR / f"{user_id}.json"
     if not token_path.is_file():
         raise ValueError("找不到登入憑證，請重新點擊「使用 Google 登入」")
 
     creds = Credentials.from_authorized_user_file(str(token_path), WEB_SCOPES)
-    if creds.expired and creds.refresh_token:
+    refreshed = creds.expired and bool(creds.refresh_token)
+    if refreshed:
         creds.refresh(GoogleAuthRequest())
+    if expected_email:
+        profile = _google_profile(creds.token)
+        email = profile.get("email", "")
+        if (profile.get("sub") != user_id or profile.get("email_verified") is not True
+                or not isinstance(email, str) or email.strip().casefold() != expected_email.strip().casefold()):
+            raise ValueError(f"Google 授權帳號與網站登入帳號不符。請重新登入並選擇 {expected_email}，再回到這個任務。")
+    if refreshed:
         token_path.write_text(creds.to_json(), encoding="utf-8")
 
     return creds.token, creds.token
