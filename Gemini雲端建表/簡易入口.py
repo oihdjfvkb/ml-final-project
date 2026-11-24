@@ -17,6 +17,7 @@ from pathlib import Path
 from tkinter import messagebox, scrolledtext, simpledialog, ttk
 
 from invitation_review import format_invitation_review
+from main import access_window_review
 
 HERE = Path(__file__).resolve().parent
 # Keep the GUI windowless while giving the command-line worker its piped stdin/stdout.
@@ -61,11 +62,15 @@ def deployment_review(config):
         flow = config.get("workflow", {})
         assignee = flow.get("allowAssigneeSubmit", flow.get("submissionActor") == "assignee")
         owner = flow.get("allowOwnerSubmit", True)
+        minutes = flow.get("minutes") if config["mode"] == "sync" else None
         lines += [
             "",
             "填寫者自行送出：" + ("允許，在分表勾選後由背景程式處理。" if assignee else "停用。"),
             "承辦人送出或代送：" + ("允許，從總表「管理」送出並回寫。" if owner else "停用。"),
+            "定時同步：" + (f"每 {minutes} 分鐘，由承辦人從「管理」啟用。" if minutes else "未選用。"),
         ]
+        if flow.get("accessWindows"):
+            lines.extend(access_window_review(flow["accessWindows"]))
     return "\n".join(lines)
 
 
@@ -133,7 +138,7 @@ def local_usage_guide(config):
         if flow.get("allowOwnerSubmit", True):
             lines.append("承辦人可在總表「管理」按「送出並回寫」。")
         lines.append("分表填寫期間，可在「管理」調整整份分表、分頁或儲存格的額外鎖定。")
-        if config["mode"] == "sync":
+        if config["mode"] == "sync" and flow.get("minutes"):
             lines.append("需要定時同步時，到「管理」啟用；同步暫存不等於正式送出。")
     if config.get("statistics"):
         lines.append("統計結果在總表的「統計」分頁。")
@@ -182,7 +187,7 @@ class Window:
         ttk.Label(frame, text="AI 試算表助手（本機測試）", font=("Microsoft JhengHei", 16, "bold")).pack(anchor="w")
         ttk.Label(frame, text="使用付費 Gemini API；請使用虛構資料。確認方案後會開啟 Google 授權與建表頁面。", wraplength=840).pack(anchor="w", pady=5)
         ttk.Label(frame, text="選擇模式").pack(anchor="w")
-        self.mode = ttk.Combobox(frame, state="readonly", values=["建立單表", "分發後收回", "分發並持續同步"])
+        self.mode = ttk.Combobox(frame, state="readonly", values=["單表建置", "分表填寫與回收"])
         self.mode.current(0)
         self.mode.pack(fill="x", pady=3)
         ttk.Label(frame, text="描述需求、回答 AI，或提出問題").pack(anchor="w")
@@ -284,7 +289,7 @@ class Window:
         if not key_file.is_file():
             messagebox.showerror("找不到設定檔", "找不到專案資料夾中的 .evn。請由使用者自行設定 Gemini API key。")
             return
-        mode = ("quick", "submit", "sync")[self.mode.current()]
+        mode = ("quick", "sync")[self.mode.current()]
         action = ["--revise", str(self.run_folder)] if revise else ["--mode", mode]
         if revise and not draft_only:
             cloud = original.get("cloud") or {}

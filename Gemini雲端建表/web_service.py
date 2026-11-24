@@ -14,11 +14,11 @@ from uuid import uuid4
 from gemini import Client
 from main import ( 
     MODES,
-    planning_instructions,
-    planning_schema_for_mode,
+    MODE_DETAILS,
+    mode_for_new_task,
+    refresh_plan,
     answer_post_build_question,
     build_project,
-    checked_plan,
     completed_receipt,
     generate_build_config,
     google_error_message,
@@ -28,7 +28,6 @@ from main import (
     read_post_build_chat,
     revision_state,
     session_lock,
-    validated_response,
     write_state,
 )
 from cloud import GoogleAPIError, provision_project, publish, validate_web_callback
@@ -69,7 +68,7 @@ def list_user_tasks(user_id: str) -> list[dict]:
                 tasks.append({
                     "runId": state["runId"],
                     "mode": state["mode"],
-                    "modeLabel": MODES.get(state["mode"], ("未知",))[0], 
+                    "modeLabel": MODE_DETAILS.get(state["mode"], ("未知",))[0],
                     "title": title,
                     "completed": (folder / "web-completion.json").is_file(),
                 })
@@ -79,6 +78,7 @@ def list_user_tasks(user_id: str) -> list[dict]:
 
 
 def create_task(user_id: str, mode: str, request_text: str) -> dict:
+    mode = mode_for_new_task(mode)
     if mode not in MODES:
         raise ValueError("不支援的模式")
     request_text = request_text.strip()
@@ -160,40 +160,12 @@ def run_planning_turn(user_id: str, run_id: str, *, locked=False) -> dict:
     state_path = directory / "session.json"
     with nullcontext() if locked else session_lock(directory):
         state = parse_json(state_path.read_text(encoding="utf-8"))
-        mode = state["mode"]
-        label, description = MODES[mode] 
-        capability = f"已選定 {mode}（{label}）。{description}"
 
         def save():
             write_state(state_path, state)
 
-        client = Client(_api_key(), directory / "calls") 
-        messages = [("user", json.dumps({
-            "mode": mode,
-            "使用者原話（依時間順序）": state["userTurns"],
-            "上次方案（保留未變更設定，避免重複建議）": state.get("draft") or (
-                (state.get("priorPlanHistory") or [state.get("priorApprovedPlan")])[-1]),
-            **({"原版建表後對話（供理解此次修改）": state["priorPostBuildChat"]}
-               if state.get("priorPostBuildChat") else {}),
-        }, ensure_ascii=False))]
-
-        schema = planning_schema_for_mode(mode)
-        prompt = planning_instructions(mode, capability)
-        state["draft"] = validated_response( 
-            client,
-            "planning",
-            prompt,
-            messages,
-            schema,
-            lambda value: checked_plan(value, schema),
-            state,
-            save,
-        )
-        if state["draft"].get("invitation") != state.get("confirmedInvitation"):
-            state.pop("confirmedInvitation", None)
-        state["planTurn"] = len(state["userTurns"])
-        state.setdefault("planHistory", []).append(state["draft"])
-        save()
+        client = Client(_api_key(), directory / "calls")
+        refresh_plan(client, state, save)
         return format_task_response(directory, state)
 
 
@@ -211,16 +183,16 @@ def format_task_response(directory: Path, state: dict) -> dict:
     default_title = ((state.get("config") or {}).get("title") or state["userTurns"][0][:20]) + " " + stamp
     completed = completed_receipt(directory, state)
     can_edit = not any(state.get(key) for key in ("cloud", "provisionedProject", "webCallbackSecret", "sharedQuick"))
+    invitation = (state.get("draft") or {}).get("invitation") if state["mode"] != "quick" else None
 
     return {
         "runId": state["runId"],
         "mode": state["mode"],
+        "requestedMode": state.get("requestedMode", state["mode"]),
         "userTurns": state["userTurns"],
         "draft": state.get("draft"),
-        "invitationReview": format_invitation_review(state["draft"]["invitation"])
-            if (state.get("draft") or {}).get("invitation") else "",
-        "invitationConfirmed": bool(state.get("confirmedInvitation")) and
-            state["confirmedInvitation"] == (state.get("draft") or {}).get("invitation"),
+        "invitationReview": format_invitation_review(invitation) if invitation else "",
+        "invitationConfirmed": bool(invitation) and invitation == state.get("confirmedInvitation"),
         "defaultTitle": state.get("fileTitle") or default_title,
         "progress": progress,
         "completion": completion,

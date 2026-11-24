@@ -4,7 +4,7 @@ from jsonschema import Draft202012Validator
 
 SYSTEM = (
     "你是試算表設定助手，依照輸出規格與使用者描述產生完整 JSON。"
-    "quick 是單表，submit 支援分表及正式送出，sync 另支援定時回寫尚未送出的資料。"
+    "quick 是單表，sync 是分表填寫與回收，可選擇定時同步。submit 為舊版分表設定。"
     "submit 與 sync 支援承辦人在管理頁確認後批次寄出分表邀請，沿用 workflow.invitation，沒有額外設定鍵。"
     "分表模式分別使用 workflow.allowAssigneeSubmit 與 workflow.allowOwnerSubmit 表達已確認的送出權限。"
     "預設由承辦人送出。只變更使用者指定的權限，兩項都可停用。"
@@ -60,6 +60,13 @@ INVITATION = object_spec({
     "subject": TEXT, "body": TEXT, "itemColumns": {**COLUMN_IDS, "minItems": 1},
     "recipientOverrides": INVITATION_OVERRIDES,
 }, ("subject", "body"))
+ACCESS_WINDOW_TIME = {"type": "string",
+                      "description": "格式 YYYY-MM-DDTHH:mm±HH:mm，不含秒，例如 2026-12-04T17:00+08:00。",
+                      "pattern": r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}[+-](?:[01]\d|2[0-3]):[0-5]\d$"}
+ACCESS_WINDOW_SCHEMA = object_spec({
+    action: object_spec({"start": ACCESS_WINDOW_TIME, "end": ACCESS_WINDOW_TIME})
+    for action in ("edit", "submit")
+})
 WORKFLOW = object_spec({
     "assigneeColumn": COLUMN_ID,
     "keys": {**COLUMN_IDS, "minItems": 1},
@@ -71,6 +78,7 @@ WORKFLOW = object_spec({
     "allowAssigneeSubmit": {"type": "boolean"},
     "allowOwnerSubmit": {"type": "boolean"},
     "minutes": {"enum": [5, 10, 15, 30]},
+    "accessWindows": ACCESS_WINDOW_SCHEMA,
     "invitation": INVITATION,
 }, ("assigneeColumn", "keys", "editColumns", "required", "statusColumn"))
 COLUMN = object_spec({
@@ -95,9 +103,7 @@ KEYWORD_TABLE = object_spec({
     when_value("mode", "submit", {"required": ["workflow"], "properties": {
         "workflow": {"not": {"required": ["minutes"]}},
     }}),
-    when_value("mode", "sync", {"required": ["workflow"], "properties": {
-        "workflow": {"required": ["minutes"]},
-    }}),
+    when_value("mode", "sync", {"required": ["workflow"]}),
 ])
 
 

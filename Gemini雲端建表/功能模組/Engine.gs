@@ -109,6 +109,40 @@ function ownerCanSubmit_(flow) {
   return flow.allowOwnerSubmit ?? true;
 }
 
+function hasScheduledSync_(config) {
+  return config.mode === 'sync' && [5, 10, 15, 30].includes(config.workflow?.minutes);
+}
+
+function accessTime_(value) {
+  const match = typeof value === 'string' && /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})[+-](?:[01]\d|2[0-3]):[0-5]\d$/.exec(value);
+  requireThat_(match && !match[1].startsWith('0000-'), '時間格式須為 YYYY-MM-DDTHH:mm±HH:mm，不含秒');
+  const local = new Date(match[1] + 'Z');
+  const instant = Date.parse(value);
+  requireThat_(Number.isFinite(instant) && Number.isFinite(local.getTime()) &&
+    local.toISOString().slice(0, 16) === match[1], '日期或時間無效');
+  return instant;
+}
+
+function accessWindow_(flow, group, action) {
+  return group.accessWindows?.[action] ?? flow.accessWindows?.[action];
+}
+
+function validateAccessWindow_(window) {
+  fieldsOnly_(window, ['start', 'end'], '開始與截止時間');
+  const start = window.start === undefined ? -Infinity : accessTime_(window.start);
+  const end = window.end === undefined ? Infinity : accessTime_(window.end);
+  requireThat_(start < end, '開始時間必須早於截止時間');
+}
+
+function accessState_(flow, group, action, now = Date.now()) {
+  const override = group.accessOverrides?.[action];
+  if (override === 'open' || override === 'closed') return override;
+  const window = accessWindow_(flow, group, action);
+  if (window?.start && now < Date.parse(window.start)) return 'waiting';
+  if (window?.end && now >= Date.parse(window.end)) return 'expired';
+  return 'open';
+}
+
 function validateConfig_(config) {
   fieldsOnly_(config, ['mode', 'title', 'columns', 'rows', 'statistics', 'workflow'], '規格');
   requireThat_(Object.keys(capabilities()).includes(config.mode), '不支援的模式');
@@ -168,7 +202,14 @@ function validateConfig_(config) {
     requireThat_(config.workflow === undefined, '快速建表沒有送出或同步設定');
   } else {
     const flow = config.workflow;
-    fieldsOnly_(flow, ['assigneeColumn', 'keys', 'editColumns', 'required', 'statusColumn', 'categoryColumn', 'submissionActor', 'allowAssigneeSubmit', 'allowOwnerSubmit', 'minutes', 'invitation'], '流程');
+    fieldsOnly_(flow, ['assigneeColumn', 'keys', 'editColumns', 'required', 'statusColumn', 'categoryColumn', 'submissionActor', 'allowAssigneeSubmit', 'allowOwnerSubmit', 'minutes', 'invitation', 'accessWindows'], '流程');
+    if (flow.accessWindows !== undefined) {
+      fieldsOnly_(flow.accessWindows, ['edit', 'submit'], '分表時間');
+      for (const [action, window] of Object.entries(flow.accessWindows)) {
+        validateAccessWindow_(window);
+        requireThat_(action !== 'submit' || assigneeCanSubmit_(flow), '須啟用填寫者自行送出才能限制送出時間');
+      }
+    }
     requireThat_(flow.submissionActor === undefined || ['owner', 'assignee'].includes(flow.submissionActor), '送出角色無效');
     for (const key of ['allowAssigneeSubmit', 'allowOwnerSubmit']) {
       requireThat_(flow[key] === undefined || typeof flow[key] === 'boolean', key + ' 須為布林值');
@@ -189,8 +230,9 @@ function validateConfig_(config) {
     }
     requireThat_(!flow.keys.includes(flow.statusColumn) &&
       flow.editColumns.every(id => !identity.includes(id)), '不得修改分配、配對、類別或狀態欄');
-    if (config.mode === 'sync') requireThat_([5, 10, 15, 30].includes(flow.minutes), '同步間隔只能為 5、10、15 或 30 分鐘');
-    else requireThat_(flow.minutes === undefined, '多表送出不使用排程');
+    if (flow.minutes !== undefined) {
+      requireThat_(hasScheduledSync_(config), '只有已選用定時同步的分表可設定 5、10、15 或 30 分鐘');
+    }
     if (flow.invitation !== undefined) {
       fieldsOnly_(flow.invitation, ['subject', 'body', 'itemColumns', 'recipientOverrides'], '邀請信');
       requireThat_(typeof flow.invitation.subject === 'string' && flow.invitation.subject.trim() &&

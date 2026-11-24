@@ -8,7 +8,7 @@ def describe_keywords(schema):
     schema['description'] = 'Google 試算表設定。只使用目前模式支援的欄位。'
     properties = schema['properties']
     descriptions = {
-        'mode': '運作模式：quick 建立單表；submit 支援分表及正式送出；sync 另支援未送出資料的定時回寫。',
+        'mode': '運作模式：quick 單表建置；sync 分表填寫與回收；submit 為舊版分表設定。',
         'title': '試算表名稱。',
         'columns': '試算表欄位，順序決定欄位排列。',
         'rows': '初始資料列，依 columns 順序排列；未提供資料時使用空陣列。',
@@ -51,7 +51,7 @@ def describe_keywords(schema):
         'submissionActor': '相容舊設定。新任務改用 allowAssigneeSubmit 與 allowOwnerSubmit。',
         'allowAssigneeSubmit': '填寫者能否從分表自行送出。未指定時預設 false，舊設定 submissionActor 為 assignee 時預設 true。',
         'allowOwnerSubmit': '承辦人能否從總表送出並回寫。未指定時預設 true。停用時不變更填寫者自行送出的設定。',
-        'minutes': 'sync 定時回寫的間隔，可選 5、10、15 或 30 分鐘。承辦人從總表「管理」啟用。',
+        'minutes': '僅在選用定時同步時填寫，可選 5、10、15 或 30 分鐘，由承辦人從總表「管理」啟用。',
         'invitation': '建表前已核准的分表邀請主旨及共用內文。submit 與 sync 的逐封及批次寄送均使用此設定。承辦人在管理頁核對預覽後確認寄出。',
     }.items():
         workflow[key]['description'] = description

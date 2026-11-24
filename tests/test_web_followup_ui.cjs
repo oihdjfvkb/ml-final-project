@@ -6,6 +6,9 @@ const vm = require('node:vm');
 
 const template = fs.readFileSync(path.join(__dirname, '..', 'Gemini雲端建表', 'templates', 'index.html'), 'utf8');
 const script = template.match(/<script>([\s\S]*?)<\/script>/)[1];
+assert.match(template, /<option value="quick">單表建置<\/option>/);
+assert.match(template, /<option value="sync">分表填寫與回收<\/option>/);
+assert.doesNotMatch(template, /<option value="submit">/);
 
 class Element {
   constructor() { this.hidden = false; this.disabled = false; this.value = ''; this.checked = false; this.children = []; this.raw = ''; }
@@ -43,7 +46,7 @@ function harness() {
 
 const draft = {
   runId: 'original', mode: 'sync', userTurns: ['建立成績表'],
-  draft: {plan: '成績表', questions: []}, invitationConfirmed: true,
+  draft: {plan: '成績表', questions: []}, invitationReview: '成績填寫邀請', invitationConfirmed: true,
   canRevise: true, canReply: true, canCreateRevision: false, progress: {status: 'draft'},
 };
 const completed = {
@@ -59,6 +62,37 @@ async function main() {
   assert.equal(h.get('btnRevise').hidden, true);
   h.run(`renderState(${JSON.stringify(draft)})`);
   assert.equal(h.get('btnReply').disabled, false);
+  h.run(`renderState(${JSON.stringify({...draft, draft: {...draft.draft, accessWindows: {
+    edit: {start: '2026-12-01T09:00+08:00'}, submit: {end: '2026-12-04T17:00+08:00'},
+  }}})})`);
+  assert.match(h.get('planArea').textContent, /填寫時間：2026-12-01T09:00\+08:00 至 不限截止/);
+  assert.match(h.get('planArea').textContent, /自行送出時間：不限開始 至 2026-12-04T17:00\+08:00/);
+  for (const [minutes, expected] of [[0, /未選用/], [10, /每 10 分鐘/]]) {
+    h.run(`renderState(${JSON.stringify({...draft, draft: {...draft.draft, syncMinutes: minutes}})})`);
+    assert.match(h.get('planArea').textContent, expected);
+  }
+  h.run(`renderState(${JSON.stringify({...draft, mode: 'submit'})})`);
+  assert.equal(h.get('modeSelect').value, 'sync');
+  h.run(`renderState(${JSON.stringify({...draft, invitationConfirmed: false})})`);
+  assert.equal(h.get('btnPrepare').disabled, true);
+  assert.equal(h.get('btnConfirmMail').hidden, false);
+  h.run('openMailEdit()');
+  h.get('mailEditInput').value = '修改邀請信';
+  const single = {...draft, mode: 'quick', requestedMode: 'sync', invitationConfirmed: false};
+  h.run(`renderState(${JSON.stringify(single)})`);
+  assert.match(h.get('planArea').textContent, /採用「單表建置」/);
+  assert.equal(h.get('invitationBox').hidden, true);
+  assert.equal(h.get('btnConfirmMail').hidden, true);
+  assert.equal(h.get('mailEditBox').hidden, true);
+  assert.equal(h.get('mailEditInput').value, '');
+  assert.equal(h.get('btnPrepare').disabled, false);
+  h.run(`renderState(${JSON.stringify({...single, reviewId: 'single-review', reviewText: '單表設定'})})`);
+  assert.equal(h.get('reviewMailLabel').hidden, true);
+  assert.equal(h.get('reviewMailHint').hidden, true);
+  assert.equal(h.get('btnDeploy').disabled, true);
+  h.get('reviewedInput').checked = true;
+  h.run('updateActions()');
+  assert.equal(h.get('btnDeploy').disabled, false);
   for (const status of ['running', 'awaiting_auth']) {
     h.run(`renderState(${JSON.stringify({...draft, canRevise: false, canReply: false, progress: {status}})})`);
     assert.equal(h.get('btnReply').disabled, true);

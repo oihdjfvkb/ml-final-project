@@ -86,9 +86,8 @@
       </div>
       <label>選擇建表模式</label>
       <select id="modeSelect">
-        <option value="quick">建立單表（報名、登記、統計）</option>
-        <option value="submit">分發後收回（依信箱拆表並回收）</option>
-        <option value="sync">分發並持續同步（定時回寫進度）</option>
+        <option value="quick">單表建置</option>
+        <option value="sync">分表填寫與回收</option>
       </select>
       <div class="chat-box" id="chatLog">請在下方輸入想建立的試算表需求...</div>
       <textarea id="promptInput" rows="3" placeholder="例如：做一份活動報名表，欄位有姓名、班級和參加狀態（參加/候補/取消），統計參加人數。"></textarea>
@@ -127,8 +126,8 @@
         <section id="reviewBox" hidden>
           <h4>核對實際建表設定</h4>
           <pre id="reviewText" style="white-space:pre-wrap; overflow-wrap:anywhere;"></pre>
-          <p id="reviewHint">要調整設定，請回到需求區補充，或按「修改信件」。</p>
-          <label><input type="checkbox" id="reviewedInput" onchange="updateActions()" /> 我已核對建表設定<span id="reviewMailLabel">、信件主旨及內文</span></label>
+          <p id="reviewHint">要調整設定，請回到需求區補充<span id="reviewMailHint" hidden>，或按「修改信件」</span>。</p>
+          <label><input type="checkbox" id="reviewedInput" onchange="updateActions()" /> 我已核對建表設定<span id="reviewMailLabel" hidden>、信件主旨及內文</span></label>
           <label for="fileTitleInput">確認試算表檔名</label>
           <input type="text" id="fileTitleInput" maxlength="160" />
           <button class="btn btn-success" id="btnDeploy" onclick="deployTask()" disabled>確認並開始部署</button>
@@ -362,7 +361,8 @@ function renderState(data) {
   currentRunId = data?.runId || null;
   currentTask = data;
   const draft = data?.draft;
-  if (differentTask) {
+  const invitationReview = data?.mode === 'quick' ? '' : data?.invitationReview || '';
+  if (differentTask || !invitationReview) {
     byId('mailEditInput').value = '';
     byId('mailEditBox').hidden = true;
   }
@@ -371,7 +371,7 @@ function renderState(data) {
     byId('fileTitleInput').value = data?.defaultTitle || '';
   }
   byId('fileTitleInput').readOnly = data?.canRevise === false;
-  if (data) byId('modeSelect').value = data.mode;
+  if (data) byId('modeSelect').value = data.mode === 'submit' ? 'sync' : data.mode;
   const log = byId('chatLog');
   log.innerHTML = (data?.userTurns || []).map(text => `<div class="msg-user">你：${escapeHtml(text)}</div>`).join('');
   if (draft?.answer) log.innerHTML += `<div>AI 回覆：${escapeHtml(draft.answer)}</div>`;
@@ -381,20 +381,33 @@ function renderState(data) {
   log.scrollTop = log.scrollHeight;
   if (!data) log.textContent = '請在下方輸入想建立的試算表需求…';
   byId('planArea').textContent = draft?.plan || '尚未產生規劃方案。';
+  if (data?.requestedMode === 'sync' && data.mode === 'quick') {
+    byId('planArea').textContent = '依目前需求採用「單表建置」。核對方案後，可直接在這個任務建表。\n\n' + byId('planArea').textContent;
+  }
   if (draft?.submission) {
     const {allowAssigneeSubmit, allowOwnerSubmit} = draft.submission;
     byId('planArea').textContent += '\n\n送出權限\n填寫者自行送出：' + (allowAssigneeSubmit ? '允許' : '停用')
       + '\n承辦人送出或代送：' + (allowOwnerSubmit ? '允許' : '停用');
   }
+  if (data?.mode === 'sync' && Number.isInteger(draft?.syncMinutes)) {
+    const minutes = draft.syncMinutes;
+    byId('planArea').textContent += '\n\n定時同步：' + (minutes ? `每 ${minutes} 分鐘，由承辦人從「管理」啟用。` : '未選用。');
+  }
+  for (const [action, label] of [['edit', '填寫時間'], ['submit', '自行送出時間']]) {
+    const window = draft?.accessWindows?.[action];
+    if (window) byId('planArea').textContent += '\n' + label + '：' +
+      (window.start || '不限開始') + ' 至 ' + (window.end || '不限截止');
+  }
   fillPlanNotes('questionArea', '想請你確認的問題', draft?.questions || []);
   fillPlanNotes('changesArea', '方案更新', draft?.changes?.trim() ? [draft.changes] : []);
   fillPlanNotes('suggestionsArea', '可選改善（預設不套用）', draft?.suggestions || []);
   fillPlanNotes('limitationsArea', '目前無法支援', draft?.unsupported || []);
-  byId('invitationBox').hidden = data?.mode === 'quick' || !data?.invitationReview;
-  byId('invitationArea').textContent = data?.invitationReview || '';
+  byId('invitationBox').hidden = !invitationReview;
+  byId('invitationArea').textContent = invitationReview;
   byId('invitationStatus').textContent = data?.invitationConfirmed ? '目前版本已確認。' : '請確認目前版本，修改後需重新確認。';
   byId('reviewText').textContent = data?.reviewText || '';
-  byId('reviewMailLabel').hidden = data?.mode === 'quick';
+  byId('reviewMailLabel').hidden = !invitationReview;
+  byId('reviewMailHint').hidden = !invitationReview;
   byId('reviewHint').hidden = data?.canRevise === false;
   updateActions();
   renderProgress(data || {});
@@ -404,8 +417,10 @@ function updateActions() {
   const data = currentTask;
   const active = ['running', 'awaiting_auth', 'completed'].includes(data?.progress?.status) || Boolean(data?.completion);
   const editable = Boolean(data && data.canRevise !== false && !active);
-  const editingMail = !byId('mailEditBox').hidden;
-  const ready = Boolean(data?.draft && !data.draft.questions?.length && (data.mode === 'quick' || data.invitationConfirmed));
+  const hasInvitation = !byId('invitationBox').hidden;
+  const editingMail = hasInvitation && !byId('mailEditBox').hidden;
+  const ready = Boolean(data?.draft && !data.draft.questions?.length
+    && (data.mode === 'quick' || (hasInvitation && data.invitationConfirmed)));
   const hasReview = Boolean(data?.reviewId && data.reviewText);
   byId('historySelect').disabled = busy;
   byId('btnStart').disabled = busy;
@@ -413,8 +428,8 @@ function updateActions() {
   byId('btnRevise').hidden = !data?.canCreateRevision;
   byId('btnRevise').disabled = busy;
   byId('postBuildHint').hidden = !data?.canCreateRevision;
-  byId('btnEditMail').disabled = busy || !editable;
-  byId('btnConfirmMail').hidden = !editable || data?.invitationConfirmed;
+  byId('btnEditMail').disabled = busy || !editable || !hasInvitation;
+  byId('btnConfirmMail').hidden = !editable || !hasInvitation || data?.invitationConfirmed;
   byId('btnConfirmMail').disabled = busy || editingMail;
   byId('btnSubmitMailEdit').disabled = busy || !editable;
   byId('btnPrepare').hidden = hasReview || data?.canRevise === false;

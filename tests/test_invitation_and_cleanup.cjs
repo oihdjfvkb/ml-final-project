@@ -55,7 +55,7 @@ function harness() {
     config: {title: '成績登記表', mode: 'sync',
       columns: [{id: 'professor', label: '教授'}, {id: 'email', label: '信箱'}, {id: 'score', label: '成績'}, {id: 'status', label: '狀態'}],
       rows: [['陳教授', recipient, null, null]],
-      workflow: {assigneeColumn: 'email', editColumns: ['score'], statusColumn: 'status', submissionActor: 'assignee', invitation: {subject: '{{欄位:教授}}成績填寫通知', body: '請填寫：{{分表連結}}'}},
+      workflow: {assigneeColumn: 'email', editColumns: ['score'], statusColumn: 'status', submissionActor: 'assignee', minutes: 10, invitation: {subject: '{{欄位:教授}}成績填寫通知', body: '請填寫：{{分表連結}}'}},
     },
   };
   const group = {fileId: 'child-id', assignee: recipient, delivery: 'none'};
@@ -111,6 +111,15 @@ assert.equal(renderedRows[1][2].url, undefined);
 assert.match(renderedRows[1][1].url, /action=invite/);
 assert.match(renderedRows[1][3].url, /action=return/);
 assert.match(renderedRows[1][4].url, /action=protection/);
+assert.ok(renderedRows.some(row => row[1].url?.includes('action=schedule')));
+delete job.config.workflow.minutes;
+props.set('prototype:job:' + jobId, JSON.stringify(job));
+props.delete('prototype:master-actions:corrections:' + jobId);
+renderedRows.length = 0;
+context.writeMasterActions_(jobId);
+assert.ok(!renderedRows.some(row => row[1].url?.includes('action=schedule')));
+assert.throws(() => context.masterActionContext_('schedule', jobId), /未選用定時同步/);
+assert.throws(() => context.installSyncSchedule(jobId), /未選用定時同步/);
 job.config.workflow.allowAssigneeSubmit = false;
 props.set('prototype:job:' + jobId, JSON.stringify(job));
 assert.equal(context.assigneeCanSubmit_(job.config.workflow), false);
@@ -135,6 +144,14 @@ const gradeConfig = {
   ],
 };
 const gradePlan = legacySubmission.context.validateConfig_(gradeConfig);
+const {minutes: _, ...submissionOnly} = gradeConfig.workflow;
+const unifiedWithoutSync = legacySubmission.context.validateConfig_({...gradeConfig, workflow: submissionOnly});
+const legacyWithoutSync = legacySubmission.context.validateConfig_({...gradeConfig, mode: 'submit', workflow: submissionOnly});
+const toJson = JSON.stringify;
+assert.equal(toJson(unifiedWithoutSync.rows), toJson(legacyWithoutSync.rows));
+assert.equal(toJson(legacySubmission.context.statisticsPlan_(unifiedWithoutSync)), toJson(legacySubmission.context.statisticsPlan_(legacyWithoutSync)));
+assert.equal(legacySubmission.context.hasScheduledSync_(gradeConfig), true);
+assert.equal(legacySubmission.context.hasScheduledSync_(unifiedWithoutSync.config), false);
 assert.ok(gradePlan.rows.every(row => row[3] === '未送出'));
 const gradeStatistics = legacySubmission.context.statisticsPlan_(gradePlan);
 assert.equal(gradeStatistics.length, 4);
@@ -270,6 +287,58 @@ assert.throws(() => correction.context.manageFromMaster('return', jobId, 0, retu
 assert.match(correction.context.manageFromMaster('return', jobId, 0, {version: 1, scope: 'sheet', sheetId: 22}), /已退回/);
 assert.deepEqual(sheetEdits.get(11), []);
 assert.deepEqual(sheetEdits.get(22), ['2,3,1,', '2,6,1,']);
+
+const flow = correctionJob.config.workflow;
+const start = '2026-12-01T09:00+08:00';
+const end = '2026-12-04T17:00+08:00';
+flow.accessWindows = {edit: {start, end}, submit: {end}};
+correction.props.set('prototype:job:' + jobId, JSON.stringify(correctionJob));
+let now = Date.parse(start) - 1;
+correction.context.Date = class extends Date { static now() { return now; } };
+const tick = () => correction.context.processAssigneeSubmissions_();
+tick();
+assert.deepEqual(sheetEdits.get(22), []);
+now = Date.parse(start);
+tick();
+assert.deepEqual(sheetEdits.get(22), ['2,3,1,', '2,6,1,']);
+assert.deepEqual(sheetEdits.get(11), [], 'time window preserves correction scope');
+changeLock({version: 1, scope: 'cell', sheetId: 22, cells: 'C2', operation: 'lock'});
+now = Date.parse(end);
+checked = true;
+tick();
+assert.deepEqual(sheetEdits.get(22), []);
+assert.deepEqual(sheetEdits.get(33), []);
+assert.equal(checked, false);
+assert.equal(correctionState().status, 'open');
+assert.match(status, /截止/);
+const accessPage = correction.context.masterActionPage_({action: 'access', job: jobId, group: '0'});
+assert.match(accessPage, /重新開放填寫/);
+assert.match(accessPage, /重新開放自行送出/);
+new vm.Script(accessPage.match(/<script>([\s\S]*)<\/script>/)[1]);
+const setAccess = (action, override, window) => correction.context.setGroupAccess(jobId, 0, 1, action, override, window);
+correction.setActive(recipient);
+assert.throws(() => setAccess('submit', 'open'), /承辦人/);
+correction.setActive(owner);
+assert.throws(() => setAccess('edit', 'auto', {start: end, end: start}), /早於/);
+setAccess('submit', 'open');
+assert.deepEqual(sheetEdits.get(33), ['A2']);
+assert.deepEqual(sheetEdits.get(22), []);
+setAccess('edit', 'auto', {end: '2026-12-04T18:00+08:00'});
+assert.deepEqual(sheetEdits.get(22), ['2,3,1,', '2,6,1,']);
+assert.equal(extraProtections.length, 1, 'reopening does not remove separately protected ranges');
+setAccess('edit', 'auto', null);
+assert.deepEqual(sheetEdits.get(22), []);
+setAccess('submit', 'closed');
+assert.deepEqual(sheetEdits.get(33), []);
+checked = true;
+correction.context.processAssigneeGroup_(jobId, correctionJob, 0);
+assert.equal(checked, false);
+assert.equal(correctionState().status, 'open');
+setAccess('submit', 'open');
+checked = true;
+tick();
+assert.equal(correctionState().status, 'complete');
+assert.throws(() => setAccess('edit', 'open'), /分表狀態已變更/);
 
 const cleanup = harness();
 const preview = cleanup.context.previewRevisionCleanup();

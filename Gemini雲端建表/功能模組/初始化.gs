@@ -55,7 +55,7 @@ function resumeGeneratedJob_(key, config) {
         const sheet = book.getSheetByName(name) || (tabIndex === 0 ? book.getSheets()[0].setName(name) : book.insertSheet(name));
         writeTable_(sheet, config.columns, tabRows, config.mode);
         const editable = config.workflow.editColumns.map(id => sheet.getRange(2, plan.byId.get(id) + 1, tabRows.length));
-        privateSheetProtection_(sheet, owner, editable);
+        privateSheetProtection_(sheet, owner, accessState_(config.workflow, {}, 'edit') === 'open' ? editable : []);
         tabs.push({id: sheet.getSheetId(), rows: tabRows.length});
         tabIndex++;
       }

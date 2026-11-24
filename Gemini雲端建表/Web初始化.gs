@@ -176,10 +176,13 @@ function buildUsageGuide_(result) {
       instructions.push('承辦人可從總表「管理」退回已送出的分表，選擇開放整份分表、單一分頁或同一分頁的指定儲存格，並可留言。總表先保留上次收到的資料，狀態改回未送出。填寫者從原分表「送出」查看說明，補正後再勾選送出。');
     }
     instructions.push('分表填寫期間，承辦人可在總表「管理」調整資料分頁或儲存格的額外鎖定。姓名、學號等固定欄位維持原有保護。');
+    if (typeof accessState_ === 'function') {
+      instructions.push('總表「管理」的「管理開放狀態」可逐份設定填寫或自行送出的時間，也可人工開放或關閉。時間留空表示不限。');
+    }
     if (ownerCanSubmit_(job.config.workflow)) {
       instructions.push('承辦人可到總表「管理」點「送出並回寫」，確認後鎖定分表。');
     }
-    if (job.config.mode === 'sync') instructions.push('如需定時回寫暫存資料，由承辦人到「管理」啟用同步。正式送出另行確認。');
+    if (hasScheduledSync_(job.config)) instructions.push('由承辦人到「管理」啟用定時同步，每 ' + job.config.workflow.minutes + ' 分鐘回寫尚未送出的資料。正式送出另行確認。');
   }
   if ((job.config.statistics || []).length) instructions.push('統計結果在總表的「統計」分頁。');
   instructions.push('建表完成後，可回建表助手用「送出回覆或提問」詢問操作方式。要調整時，輸入修改需求並確認規劃新版；網頁版也可按「重新修改」。確認新版方案後才另建表格，原表會保留，已填資料不會自動搬到新版。');
@@ -332,26 +335,37 @@ const ASSIGNEE_CURSOR = 'prototype:assignee-submission-cursor';
 
 function prepareAssigneeSubmission_(jobId) {
   const job = readyJob_(jobId);
-  if (!assigneeCanSubmit_(job.config.workflow) || properties_().getProperty(ASSIGNEE_JOB) === jobId) return;
+  const flow = job.config.workflow;
+  const allowSubmit = assigneeCanSubmit_(flow);
+  if ((!allowSubmit && !flow.accessWindows) || properties_().getProperty(ASSIGNEE_JOB) === jobId) return;
   requireThat_(job.owner === admin_(false), '此任務不屬於目前帳號');
   for (let index = 0; index < job.count; index++) {
-    const group = loadJson_(groupKey_(jobId, index));
-    const book = SpreadsheetApp.openById(group.fileId);
-    const sheet = book.getSheetByName('送出') || book.insertSheet('送出');
-    const rows = [
-      ['勾選送出整份分表', '進度'],
-      [false, '請先填完必填欄。勾選後等待回寫與鎖定。'],
-    ];
-    sheet.getRange('A1:B2').setValues(rows);
-    const request = sheet.getRange('A2');
-    request.insertCheckboxes();
-    privateSheetProtection_(sheet, job.owner, [request]);
-    sizeTextColumns_(sheet, rows, [170, 380]);
+    const key = groupKey_(jobId, index);
+    const group = loadJson_(key);
+    if (allowSubmit) {
+      const book = SpreadsheetApp.openById(group.fileId);
+      const sheet = book.getSheetByName('送出') || book.insertSheet('送出');
+      const rows = [
+        ['勾選送出整份分表', '進度'],
+        [false, '請先填完必填欄。勾選後等待回寫與鎖定。'],
+      ];
+      sheet.getRange('A1:B2').setValues(rows);
+      const request = sheet.getRange('A2');
+      request.insertCheckboxes();
+      privateSheetProtection_(sheet, job.owner, flow.accessWindows?.submit ? [] : [request]);
+      sizeTextColumns_(sheet, rows, [170, 380]);
+      if (group.accessApplied) delete group.accessApplied.submit;
+    }
+    if (flow.accessWindows) applyGroupAccess_({job, key, group});
   }
+  SpreadsheetApp.flush();
+  ensureGroupAccessTrigger_(jobId);
+}
+
+function ensureGroupAccessTrigger_(jobId) {
   if (!ScriptApp.getProjectTriggers().some(trigger => trigger.getHandlerFunction() === 'processAssigneeSubmissions_')) {
     ScriptApp.newTrigger('processAssigneeSubmissions_').timeBased().everyMinutes(1).create();
   }
-  SpreadsheetApp.flush();
   properties_().setProperty(ASSIGNEE_JOB, jobId);
 }
 
@@ -362,12 +376,19 @@ function processAssigneeSubmissions_() {
     const jobId = properties.getProperty(ASSIGNEE_JOB);
     if (!jobId) return;
     const job = readyJob_(jobId);
-    requireThat_(owner === job.owner && assigneeCanSubmit_(job.config.workflow), '送出排程權限不符');
+    const flow = job.config.workflow;
+    const allowSubmit = assigneeCanSubmit_(flow);
+    requireThat_(owner === job.owner, '分表排程權限不符');
     let index = Number(properties.getProperty(ASSIGNEE_CURSOR) || 0) % job.count;
     const deadline = Date.now() + 20000;
     for (let checked = 0; checked < job.count && Date.now() < deadline; checked++) {
       try {
-        processAssigneeGroup_(jobId, job, index);
+        if (typeof accessState_ === 'function') {
+          const key = groupKey_(jobId, index);
+          const group = loadJson_(key);
+          if (group.status === 'open') applyGroupAccess_({job, key, group});
+        }
+        if (allowSubmit) processAssigneeGroup_(jobId, job, index);
       } catch (error) {
         console.error(error);
       }
@@ -385,8 +406,14 @@ function processAssigneeGroup_(jobId, job, index) {
   const request = sheet.getRange('A2');
   const status = sheet.getRange('B2');
   if (group.status === 'open' && request.isChecked() !== true) return;
+  if (group.status === 'open' && typeof accessState_ === 'function' &&
+      accessState_(job.config.workflow, group, 'submit') !== 'open') {
+    request.uncheck();
+    status.setValue('目前未開放自行送出。若需補送，請聯絡承辦人。');
+    return;
+  }
   try {
-    finalizeSubmission_({job, key, group});
+    finalizeSubmission_({job, key, group}, true);
   } catch (error) {
     if (loadJson_(key).status === 'open') {
       status.setValue('未送出。請檢查必填欄及格式，修正後再勾選。');
@@ -402,6 +429,34 @@ function processAssigneeGroup_(jobId, job, index) {
   const completed = loadJson_(key);
   completed.assigneeReceipt = true;
   saveJson_(key, completed);
+}
+
+function applyGroupAccess_({job, key, group}, forceAction) {
+  const flow = job.config.workflow;
+  for (const action of ['edit', 'submit']) {
+    if (action === 'submit' && !assigneeCanSubmit_(flow)) continue;
+    if (forceAction ? forceAction !== action : !accessWindow_(flow, group, action)) continue;
+    const state = accessState_(flow, group, action);
+    group.accessApplied ??= {};
+    if (forceAction !== action && group.accessApplied[action] === state) continue;
+    if (action === 'edit') {
+      reopenGroupData_(job, groupSheets_(group), group.correction, group);
+    } else {
+      const sheet = SpreadsheetApp.openById(group.fileId).getSheetByName('送出');
+      const checkbox = sheet.getRange('A2');
+      privateSheetProtection_(sheet, job.owner, state === 'open' ? [checkbox] : []);
+      if (state !== 'open') checkbox.uncheck();
+      sheet.getRange('B2').setValue({
+        open: '已開放自行送出。填完後請勾選。',
+        waiting: '尚未到自行送出開始時間。',
+        expired: '已超過自行送出截止時間。若需補送，請聯絡承辦人。',
+        closed: '承辦人已關閉自行送出。',
+      }[state]);
+    }
+    SpreadsheetApp.flush();
+    group.accessApplied[action] = state;
+    saveJson_(key, group);
+  }
 }
 
 function managedRange_(job, tabs, selection) {
@@ -460,8 +515,11 @@ function returnForCorrection_({job, key, group}, approval) {
     : '整份分表';
   const message = '承辦人已退回補正。請修正' + location + '開放的欄位，再勾選送出。';
   submission.getRange('B2').setValue(message + (group.returnReason ? '\n補正說明：' + group.returnReason : ''));
-  reopenGroupData_(job, tabs, group.correction);
-  privateSheetProtection_(submission, job.owner, [checkbox]);
+  reopenGroupData_(job, tabs, group.correction, group);
+  const openSubmit = typeof accessState_ !== 'function' || accessState_(config.workflow, group, 'submit') === 'open';
+  privateSheetProtection_(submission, job.owner, openSubmit ? [checkbox] : []);
+  if (!openSubmit) submission.getRange('B2').setValue(message + '\n目前未開放自行送出，請聯絡承辦人。' +
+    (group.returnReason ? '\n補正說明：' + group.returnReason : ''));
   SpreadsheetApp.flush();
   delete group.assigneeReceipt;
   delete group.submitRequested;
@@ -514,20 +572,24 @@ function writeMasterActions_(jobId) {
   const base = url + '?job=' + encodeURIComponent(jobId) + '&action=';
   const allowOwnerSubmit = ownerCanSubmit_(job.config.workflow);
   const allowCorrection = assigneeCanSubmit_(job.config.workflow);
+  const allowAccess = typeof accessState_ === 'function';
   const rows = [['填寫者', '邀請', allowOwnerSubmit ? '送出' : '', allowCorrection ? '補正' : '', '額外鎖定']];
+  if (allowAccess) rows[0].push('填寫與送出時間');
   for (let index = 0; index < job.count; index++) {
     const group = loadJson_(groupKey_(jobId, index));
     rows.push([group.assignee, ['寄送邀請', base + 'invite&group=' + index],
       allowOwnerSubmit ? ['送出並回寫', base + 'submit&group=' + index] : '',
       allowCorrection ? ['退回補正', base + 'return&group=' + index] : '',
       ['調整鎖定', base + 'protection&group=' + index]]);
+    if (allowAccess) rows[rows.length - 1].push(['管理開放狀態', base + 'access&group=' + index]);
   }
-  if (job.config.mode === 'sync') rows.push(['排程', ['啟用定時同步', base + 'schedule'], '', '', '']);
+  if (hasScheduledSync_(job.config)) rows.push(['排程', ['啟用定時同步', base + 'schedule'], '', '', '']);
   rows.push(['全部填寫者', ['寄送所有待寄邀請', base + 'inviteAll'], '', '', '']);
   const master = SpreadsheetApp.openById(job.masterId);
   const sheet = master.getSheetByName('管理') || master.insertSheet('管理');
   if (rows.length > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), rows.length - sheet.getMaxRows());
-  const values = rows.map(row => row.map(cell => {
+  const values = rows.map(row => Array.from({length: rows[0].length}, (_, index) => {
+    const cell = row[index] || '';
     const link = Array.isArray(cell);
     const value = SpreadsheetApp.newRichTextValue().setText(link ? cell[0] : cell);
     if (link) value.setLinkUrl(cell[1]);
@@ -536,7 +598,7 @@ function writeMasterActions_(jobId) {
   sheet.getRange(1, 1, rows.length, rows[0].length).setRichTextValues(values);
   sheet.setFrozenRows(1);
   const displayRows = rows.map(row => row.map(cell => Array.isArray(cell) ? cell[0] : cell));
-  sizeTextColumns_(sheet, displayRows, [145, 145, 145, 145, 145]);
+  sizeTextColumns_(sheet, displayRows, rows[0].map(() => 145));
   SpreadsheetApp.flush();
   properties_().setProperty(doneKey, 'true');
 }
@@ -549,15 +611,94 @@ function masterActionContext_(action, jobId, index) {
   requireThat_(job.owner === owner && job.config.mode !== 'quick', '此任務無法執行管理動作');
   if (action === 'inviteAll') return {job};
   if (action === 'schedule') {
-    requireThat_(job.config.mode === 'sync', '只有持續同步模式可啟用排程');
+    requireThat_(hasScheduledSync_(job.config), '此任務未選用定時同步');
     return {job};
   }
-  requireThat_(['invite', 'submit', 'return', 'protection'].includes(action) &&
+  requireThat_(['invite', 'submit', 'return', 'protection', 'access'].includes(action) &&
     Number.isInteger(index) && index >= 0 && index < job.count, '管理動作或分表序號無效');
   requireThat_(action !== 'submit' || ownerCanSubmit_(job.config.workflow), '此任務不允許承辦人代送');
   requireThat_(action !== 'return' || assigneeCanSubmit_(job.config.workflow), '此任務未啟用填寫者自行送出');
   const key = groupKey_(jobId, index);
   return {job, key, group: loadJson_(key)};
+}
+
+function groupAccessPage_(jobId, index) {
+  const {job, group} = masterActionContext_('access', jobId, index);
+  requireThat_(typeof accessState_ === 'function', '此版表格尚無分表時間管理');
+  if (group.status !== 'open') {
+    return HtmlService.createHtmlOutput('<meta charset="utf-8"><p>僅可調整未送出且可操作的分表。已送出時請先退回補正。</p>');
+  }
+  const flow = job.config.workflow;
+  const labels = {edit: '填寫', submit: '自行送出'};
+  const states = {open: '已開放', closed: '已人工關閉', waiting: '尚未開始', expired: '已截止'};
+  const controls = (assigneeCanSubmit_(flow) ? ['edit', 'submit'] : ['edit']).map(action => {
+    const state = accessState_(flow, group, action);
+    const override = group.accessOverrides?.[action] || 'auto';
+    const window = accessWindow_(flow, group, action);
+    const timing = (window?.start || '不限開始') + ' 至 ' + (window?.end || '不限截止');
+    const options = {auto: '依時間設定', open: state === 'open' ? '人工開放' : '重新開放' + labels[action],
+      closed: '人工關閉'};
+    return '<fieldset><legend>' + labels[action] + '</legend><p>' + states[state] + '。' + timing + '</p>' +
+      '<label for="' + action + '">開放方式</label> <select id="' + action + '">' +
+      Object.entries(options).map(([value, label]) => '<option value="' + value + '"' +
+        (value === override ? ' selected' : '') + '>' + label + '</option>').join('') +
+      '</select><p><label><input id="' + action + '-custom" type="checkbox"' +
+      (group.accessWindows?.[action] ? ' checked' : '') + '>這份分表自訂時間</label></p>' +
+      ['start', 'end'].map(edge => '<p><label>' + (edge === 'start' ? '開始時間' : '截止時間') +
+        ' <input id="' + action + '-' + edge + '" placeholder="2026-12-04T17:00+08:00"' +
+        ' pattern="[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(?:\\+|-)(?:[01][0-9]|2[0-3]):[0-5][0-9]"' +
+        ' title="例 2026-12-04T17:00+08:00，不含秒" value="' +
+        (window?.[edge] || '') + '"></label></p>').join('') +
+      '<button type="button" data-action="' + action + '">套用</button></fieldset>';
+  }).join('');
+  const target = JSON.stringify({jobId, index, version: group.submissionVersion ?? 0}).replace(/</g, '\\u003c');
+  return HtmlService.createHtmlOutput('<meta charset="utf-8"><h1>管理分表開放狀態</h1>' +
+    '<p>自訂時間使用 YYYY-MM-DDTHH:mm+08:00，留空表示不限。取消勾選會恢復這項操作的任務時間。</p>' + controls +
+    '<p id="result" role="status"></p><script>const target=' + target + ';' +
+    'const result=document.getElementById("result");const buttons=[...document.querySelectorAll("button")];' +
+    'for(const button of buttons)button.onclick=()=>{const action=button.dataset.action;' +
+    'const custom=document.getElementById(action+"-custom").checked;' +
+    'const start=document.getElementById(action+"-start"),end=document.getElementById(action+"-end");' +
+    'if(custom&&(!start.reportValidity()||!end.reportValidity()))return;' +
+    'for(const control of buttons)control.disabled=true;result.textContent="正在套用…";' +
+    'const finish=message=>{result.textContent=message;for(const control of buttons)control.disabled=false;};' +
+    'google.script.run.withSuccessHandler(finish).withFailureHandler(e=>finish(e.message))' +
+    '.setGroupAccess(target.jobId,target.index,target.version,action,document.getElementById(action).value,' +
+    'custom?{start:start.value,end:end.value}:null);};</script>');
+}
+
+function setGroupAccess(jobId, index, version, action, override, customWindow) {
+  return withLock_(() => {
+    const context = masterActionContext_('access', jobId, index);
+    const {job, key, group} = context;
+    requireThat_(typeof accessState_ === 'function' && group.status === 'open' &&
+      version === (group.submissionVersion ?? 0), '分表狀態已變更，請從總表重新開啟');
+    requireThat_(action === 'edit' || (action === 'submit' && assigneeCanSubmit_(job.config.workflow)), '此操作未開放');
+    requireThat_(['auto', 'open', 'closed'].includes(override), '開放設定無效');
+    if (customWindow !== undefined) {
+      group.accessWindows ??= {};
+      if (customWindow === null) {
+        delete group.accessWindows[action];
+      } else {
+        fieldsOnly_(customWindow, ['start', 'end'], '開始與截止時間');
+        const window = {};
+        for (const edge of ['start', 'end']) {
+          if (customWindow[edge] !== '' && customWindow[edge] !== undefined) window[edge] = customWindow[edge];
+        }
+        validateAccessWindow_(window);
+        if (window.start || window.end) ensureGroupAccessTrigger_(jobId);
+        group.accessWindows[action] = window;
+      }
+    }
+    group.accessOverrides ??= {};
+    if (override === 'auto') delete group.accessOverrides[action];
+    else group.accessOverrides[action] = override;
+    saveJson_(key, group);
+    applyGroupAccess_(context, action);
+    const state = accessState_(job.config.workflow, group, action);
+    const label = action === 'edit' ? '填寫' : '自行送出';
+    return label + (state === 'open' ? '已開放。' : '目前關閉。');
+  });
 }
 
 function batchInvitationPage_(jobId) {
@@ -666,6 +807,7 @@ function masterActionPage_(params) {
   try {
     if (params.action === 'inviteAll') return batchInvitationPage_(params.job);
     const index = /^\d+$/.test(params.group || '') ? Number(params.group) : null;
+    if (params.action === 'access') return groupAccessPage_(params.job, index);
     const {job, group} = masterActionContext_(params.action, params.job, index);
     const labels = {invite: '寄送邀請並分享分表', submit: '鎖定分表並回寫總表', schedule: '啟用定時同步',
       return: '退回補正', protection: '調整鎖定'};
@@ -812,7 +954,7 @@ function masterActionPage_(params) {
 }
 
 function manageFromMaster(action, jobId, index, approval) {
-  requireThat_(action !== 'inviteAll', '請從批次寄送頁確認待寄邀請');
+  requireThat_(action !== 'inviteAll' && action !== 'access', '請從對應的管理頁執行');
   masterActionContext_(action, jobId, index);
   if (action === 'invite') {
     const result = sendInvitation_(jobId, index, true, approval);

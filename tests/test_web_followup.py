@@ -40,6 +40,7 @@ class WebFollowupTests(unittest.TestCase):
             "questions": [], "unsupported": [], "suggestions": [], "statistics": [],
             "invitation": self.invitation,
             "submission": {"allowAssigneeSubmit": True, "allowOwnerSubmit": False},
+            "syncMinutes": 0,
         }
         test = self
 
@@ -122,6 +123,103 @@ class WebFollowupTests(unittest.TestCase):
             main.generate_build_config(client, state, lambda: None)
         for key, value in self.plan["submission"].items():
             self.assertIs(validate.call_args.args[0]["workflow"][key], value)
+
+    def test_config_applies_only_approved_sync_choice(self):
+        for approved, expected in ((0, None), (10, 10), (None, 15)):
+            with self.subTest(approved=approved):
+                state = copy.deepcopy(self.state)
+                if approved is None:
+                    del state["draft"]["syncMinutes"]
+                else:
+                    state["draft"]["syncMinutes"] = approved
+                generated = {**state["config"], "workflow": {"minutes": 15}}
+                client = Mock()
+                client.call.return_value = json.dumps(generated)
+                with patch.object(main, "validate_project"):
+                    main.generate_build_config(client, state, lambda: None)
+                self.assertEqual(state["config"]["workflow"].get("minutes"), expected)
+
+    def test_legacy_submit_task_can_revise_in_unified_mode(self):
+        old = {**self.state, "mode": "submit", "config": {**self.state["config"], "mode": "submit"}}
+        revision = main.revision_state(self.directory, old, "revision", "想每 10 分鐘同步")
+        self.assertEqual(revision["mode"], "sync")
+        self.assertEqual(revision["priorSyncMinutes"], 0)
+        self.assertEqual(old["mode"], "submit")
+
+    def test_split_entry_builds_single_table_without_invitation(self):
+        self.plan = {
+            "plan": "建立自行登記的活動報名單表", "answer": "", "changes": "",
+            "questions": [], "unsupported": [], "suggestions": [], "statistics": [], "singleTable": True,
+        }
+        response = service.create_task("accountA", "sync", "我自己在一張表登記報名者")
+        self.assertEqual(response["mode"], "quick")
+        self.assertEqual(response["requestedMode"], "sync")
+        self.assertFalse(response["invitationReview"])
+        self.assertEqual(len(self.calls), 1)
+        directory = service.get_task_dir("accountA", response["runId"])
+        state = main.parse_json((directory / "session.json").read_text(encoding="utf-8"))
+        stale = {**state, "draft": {**state["draft"], "invitation": self.invitation},
+                 "confirmedInvitation": self.invitation}
+        formatted = service.format_task_response(directory, stale)
+        self.assertEqual(formatted["invitationReview"], "")
+        self.assertFalse(formatted["invitationConfirmed"])
+        client = Mock()
+        client.call.return_value = json.dumps({
+            "mode": "quick", "title": "活動報名", "columns": [{"id": "name", "label": "姓名"}],
+            "rows": [["虛構報名者"]],
+        }, ensure_ascii=False)
+        with patch("builtins.input", return_value="確認"), contextlib.redirect_stdout(io.StringIO()):
+            self.assertTrue(main.plan_interactively(client, state, lambda: None))
+        main.generate_build_config(client, state, lambda: None)
+        self.assertEqual(client.call.call_args.args[0], "config")
+        artifact = main.build_project(state["config"], output_root=directory)
+        self.assertTrue((artifact / "Code.gs").exists())
+
+        self.plan = {
+            **self.plan, "singleTable": False,
+            "invitation": self.invitation,
+            "submission": {"allowAssigneeSubmit": True, "allowOwnerSubmit": False},
+            "syncMinutes": 10,
+        }
+        changed = service.reply_task("accountA", response["runId"], "改成分給兩位老師填寫並每 10 分鐘同步")
+        self.assertEqual(changed["mode"], "sync")
+        self.assertIn("成績填寫邀請", changed["invitationReview"])
+        self.assertFalse(changed["invitationConfirmed"])
+        confirmed = service.reply_task("accountA", response["runId"], "確認信件")
+        self.assertTrue(confirmed["invitationConfirmed"])
+
+    def test_access_windows_validate_strict_format_and_transfer_without_ai_rewriting(self):
+        windows = {
+            "edit": {"start": "2026-12-01T09:00+08:00"},
+            "submit": {"end": "2026-12-04T17:00+08:00"},
+        }
+        self.plan["accessWindows"] = windows
+        response = service.create_task("accountA", "sync", "請限制填寫與送出時間")
+        draft = response["draft"]
+        self.assertEqual(draft["accessWindows"]["edit"]["start"], "2026-12-01T09:00+08:00")
+        self.assertIn("填寫時間：2026-12-01", main.access_window_review(draft["accessWindows"])[0])
+        for invalid in [
+            {"edit": {"start": "2026-12-01T09:00:00+08:00"}},
+            {"edit": {"end": "2026-02-30T17:00+08:00"}},
+            {"edit": {"start": "2026-12-01T09:00+08:00", "end": "2026-12-01T01:00+00:00"}},
+            {"submit": {"end": "2026-12-01T17:00+08:00", "override": "open"}},
+        ]:
+            with self.assertRaises(ValueError):
+                main.checked_plan({**draft, "accessWindows": invalid}, main.planning_schema_for_mode("sync"))
+        state = {"mode": "sync", "draft": draft, "userTurns": ["依已核准時間建表"], "approvedPlan": draft["plan"]}
+        config = {
+            "mode": "sync", "title": "成績表",
+            "columns": [{"id": field, "label": field} for field in ("id", "email", "score", "status")],
+            "rows": [["A1", "reviewer@example.invalid", None, None]],
+            "workflow": {"assigneeColumn": "email", "keys": ["id"], "editColumns": ["score"],
+                         "required": ["score"], "statusColumn": "status"},
+        }
+        client = Mock()
+        client.call.return_value = json.dumps(config)
+        main.generate_build_config(client, state, lambda: None)
+        self.assertEqual(state["config"]["workflow"]["accessWindows"], draft["accessWindows"])
+        generation_schema = client.call.call_args.args[-1]
+        self.assertNotIn("accessWindows", generation_schema["properties"]["workflow"]["properties"])
 
     def test_statistics_allow_valid_choices_and_show_them_in_preview(self):
         labels = {"professor": "教授", "status": "送出狀態", "score": "分數", "revised": "補登分數", "level": "年級"}

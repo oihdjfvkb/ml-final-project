@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 from contextlib import contextmanager
+from datetime import datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -24,15 +25,16 @@ sys.path.insert(0, str(STANDARD))
 
 from cloud import GoogleAPIError, credentials, provision_project, publish
 from keyword_descriptions import describe_keywords
-from keywords import INVITATION_OVERRIDES, KEYWORD_TABLE, submission_permissions
+from keywords import ACCESS_WINDOW_SCHEMA, INVITATION_OVERRIDES, KEYWORD_TABLE, submission_permissions
 from pipeline import build_project, validate_project
 
 
 MODES = {
-    "quick": ("建立單表", "可建立欄位、下拉選單、整數限制及統計。沒有分表、寄信或同步。"),
-    "submit": ("分發後收回", "依信箱分檔，可依類別分頁及寄送邀請。可設定整份分表正式送出、回寫及鎖定。不支援定時同步。"),
-    "sync": ("分發並持續同步", "支援分表、邀請及正式送出，另可每 5、10、15、30 分鐘單向回寫尚未送出的分表。"),
+    "quick": ("單表建置", "可建立欄位、下拉選單、整數限制及統計。沒有分表、寄信或同步。"),
+    "sync": ("分表填寫與回收", "依信箱分檔，可依類別分頁、寄送邀請及正式送出回寫。定時同步為選用。"),
 }
+MODE_DETAILS = {**MODES, "submit": ("分發後收回（舊任務）", "此舊任務支援分表、邀請及正式送出回寫，但沒有定時同步設定。")}
+SINGLE_TABLE_NOTICE = "依目前需求採用「單表建置」。核對方案後，可直接在這個任務建表。"
 MODE_GUIDANCE = (
     "先指出所選模式做不到的具體功能。若其他模式能滿足這項需求，說明適合哪個模式及原因，"
     "並告訴使用者「請在入口選擇該模式，再開始新任務」。其他模式只能作為建議，不可寫進當前方案。"
@@ -45,13 +47,12 @@ SPLIT = (
     "同一信箱的資料放在同一份分表檔案，可依類別分成多個工作表。"
     "配對鍵必須在整份總表唯一，可組合多個現有欄位，不需新增顯示欄。分配信箱、配對鍵、類別及送出狀態不可列入可編輯欄位。"
     "必填欄須是可編輯欄位。邀請信列出的欄位也不可包含可編輯欄位。"
-    "只由分表回寫總表，不直接修改既有表的分配名單；修改名單須另建新版，既有填寫結果不會自動搬移。承辦人在總表「管理」分頁可逐封寄送邀請，"
-    "或使用「寄送所有待寄邀請」，預覽建表前已確認的信件後，分別寄出並分享各自的分表。"
-    "建表時不寄信。批次寄送是管理操作，沒有額外 JSON 欄位。持續同步由承辦人從「管理」啟用，間隔只能是 5、10、15、30 分鐘。"
+    "分表單向回寫總表；改名單須另建新版，既有資料不搬移。"
+    "建表後由承辦人在「管理」預覽並逐封或批次寄出邀請及分享分表。"
     "正式送出有兩個獨立設定：allowAssigneeSubmit（填寫者自行送出，預設 false）及"
     "allowOwnerSubmit（承辦人送出或代送，預設 true）。請分別確認兩個權限，並保留未要求變更的值。"
-    "只要求「教授可以自行送出」時，只啟用 allowAssigneeSubmit；只要求「系辦不能代送」時，只停用 allowOwnerSubmit。"
-    "只有明確要求「只能由填寫者送出」時，才同時啟用填寫者、停用承辦人。兩項可同時停用，此時不提供正式送出，仍可填寫及依模式同步。"
+    "只變更指定的一項；「只能由填寫者送出」才同時開啟自行送出並關閉代送。"
+    "兩項都關閉仍可填寫及使用已選用的定時同步。"
     "填寫者在分表勾選整份送出後，由約一分鐘的背景排程處理；停用承辦人代送時，系統移除入口並拒絕此操作。"
     "定時回寫暫存與正式送出是不同動作。逐筆正式送出及第二階段鎖定目前不支援。"
     "分表的內建送出狀態是「未送出」或「已送出」。定時回寫後仍未正式送出的資料，其狀態仍是「未送出」。"
@@ -59,6 +60,20 @@ SPLIT = (
     "若統計的是自訂欄位，依使用者指定的欄位和值設定，可計算符合條件的空白值。"
     "每個任務只有一份總表且只有一個資料分頁；依類別分頁只適用於分表。"
     "如需分開的大學部與研究所總表，可建議分開建立兩個獨立任務，說清楚兩個任務不會彼此彙整。"
+)
+SYNC_PLANNING = (
+    "分表模式的定時同步用 syncMinutes 表達，0 為未選用，5、10、15、30 為分鐘數。新任務預設 0。"
+    "只有使用者明確要求定時回寫或接受同步建議才選用。只要求正式送出才回寫時填 0。"
+    "若需要在截止前查看尚未送出的內容，可在 suggestions 建議同步並說明會提前回寫，但未接受前填 0，不把它列為必答問題。"
+    "已要求同步但未指定間隔時才詢問 5、10、15、30 分鐘，確認前維持原設定。"
+    "另建新版時保留原本已確認的同步設定，除非使用者要求改變。"
+    "選用同步後，由承辦人在總表「管理」啟用排程，建表時不會啟用。"
+)
+ACCESS_WINDOW_GUIDANCE = (
+    "選用 accessWindows.edit（填寫）、submit（自行送出）。"
+    "選填 start、end，限 YYYY-MM-DDTHH:mm±HH:mm，例如 2026-12-04T17:00+08:00。不可含秒，預設 +08:00。"
+    "缺日期、時間或適用操作就追問。保留未改項，取消則省略，無時間省略 accessWindows。"
+    "submit 需啟用自行送出，不影響代送與同步。人工開關由承辦人於總表「管理」逐份操作。"
 )
 POST_BUILD_MANAGEMENT = (
     "建表後的「管理」操作依需求才說明。填寫中可調整額外鎖定。已送出且允許填寫者自行送出才可退回補正；"
@@ -72,9 +87,7 @@ POST_BUILD_MANAGEMENT = (
 WORKFLOW_KNOWLEDGE = (
     "若同人負責多類項目，可建議依類別分頁；同一編號跨區重複，說明用複合鍵避免回寫錯列；"
     "承辦人要追進度時，可建議按所需欄位分組統計已送出筆數；若同時需要看填寫中的資料，說明定時同步與正式送出的差別。"
-    "選用分發後收回或分發並持續同步時，若有多位教授、評審或巡檢人員要同一時間收到分表，"
-    "可建議承辦人用「管理」的「寄送所有待寄邀請」，預覽各人的信件後一次確認，省去逐封開啟的操作。"
-    "若收件者要分不同時段通知，應說明可逐封確認寄送。"
+    "多人同時通知可建議批次寄送；分時通知可逐封確認。"
     "每項可選建議要說清楚適用條件和能省掉哪一步，且不得重複使用者已要求的功能。"
 )
 STATISTICS_GUIDANCE = (
@@ -192,9 +205,9 @@ INVITATION_PLANNING = (
 def planning_schema_for_mode(mode):
     if mode == "quick":
         return PLANNING_SCHEMA
-    return {
+    schema = {
         **PLANNING_SCHEMA,
-        "properties": {**PLANNING_SCHEMA["properties"], "submission": {
+        "properties": {**PLANNING_SCHEMA["properties"], "accessWindows": ACCESS_WINDOW_SCHEMA, "submission": {
             "type": "object",
             "description": "分別列出方案採用的填寫者自行送出與承辦人送出權限。",
             "properties": {
@@ -215,13 +228,35 @@ def planning_schema_for_mode(mode):
         }},
         "required": [*PLANNING_SCHEMA["required"], "invitation", "submission"],
     }
+    if mode == "sync":
+        schema["properties"]["syncMinutes"] = {"type": "integer", "enum": [0, 5, 10, 15, 30]}
+        schema["properties"]["singleTable"] = {"type": "boolean"}
+        schema["required"] = PLANNING_SCHEMA["required"]
+        schema["allOf"] = [{
+            "if": {"required": ["singleTable"], "properties": {"singleTable": {"const": True}}},
+            "else": {"required": ["invitation", "submission", "syncMinutes"]},
+        }]
+    return schema
 
 
 def planning_instructions(mode, capability):
     sections = [PLANNER, capability, MODE_GUIDANCE, STATISTICS_GUIDANCE]
     if mode != "quick":
-        sections.extend((SPLIT, POST_BUILD_MANAGEMENT, WORKFLOW_KNOWLEDGE, INVITATION_PLANNING))
+        sections.extend((SPLIT, POST_BUILD_MANAGEMENT, WORKFLOW_KNOWLEDGE, INVITATION_PLANNING, ACCESS_WINDOW_GUIDANCE))
+    if mode == "sync":
+        sections.append(SYNC_PLANNING)
+        sections.append(
+            "分表入口也可在原任務建立單表。若使用者明確要自行登記、只建一張表或不分發，且沒有要求讓人各自填寫分表，"
+            "填 singleTable=true 並直接規劃單表；聯絡信箱資料不可當成分表收件人。"
+            "單表只規劃欄位、資料與統計，省略分表設定。"
+            "單表可完成時不列 unsupported、不要求換入口。"
+            "需要分派、分表、回寫、鎖定或寄填寫邀請時採分表，即使前一輪是單表。"
+        )
     return "\n".join(sections)
+
+
+def mode_for_new_task(mode):
+    return "sync" if mode == "submit" else mode
 
 
 def schema_for_mode(mode):
@@ -240,8 +275,6 @@ def schema_for_mode(mode):
         workflow["required"].extend(["allowAssigneeSubmit", "allowOwnerSubmit"])
         if mode == "submit":
             workflow["properties"].pop("minutes")
-        else:
-            workflow["required"].append("minutes")
     return schema
 
 
@@ -344,6 +377,23 @@ def checked_plan(plan, schema=PLANNING_SCHEMA):
     if not plan["plan"].strip():
         raise ValueError("$.plan 必須說明目前規劃")
     statistics_signature(plan["statistics"])
+    if plan.get("singleTable"):
+        return
+    windows = plan.get("accessWindows", {})
+    for action, window in tuple(windows.items()):
+        if not window:
+            del windows[action]
+            continue
+        try:
+            dates = {edge: datetime.fromisoformat(value) for edge, value in window.items()}
+        except ValueError as error:
+            raise ValueError(f"$.accessWindows.{action}：日期、時間或時區無效") from error
+        if "start" in dates and "end" in dates and dates["start"] >= dates["end"]:
+            raise ValueError(f"$.accessWindows.{action}：開始時間必須早於截止時間")
+    if "submit" in windows and not plan["submission"]["allowAssigneeSubmit"]:
+        raise ValueError("$.accessWindows.submit：須啟用填寫者自行送出")
+    if not windows:
+        plan.pop("accessWindows", None)
     invitation = plan.get("invitation")
     if invitation is not None:
         checked_invitation_copy(invitation, "$.invitation")
@@ -376,10 +426,40 @@ def planning_prompt(draft, gui, *, invitation_confirmed=False):
     return confirm + "；也可繼續提問，或輸入「暫停」。"
 
 
-def plan_interactively(client, state, save, capability, *, resuming=False, gui=False):
+def refresh_plan(client, state, save):
+    mode = state.get("requestedMode", state["mode"])
+    label, description = MODE_DETAILS[mode]
+    capability = f"入口選擇 {mode}（{label}）。{description}"
+    schema = planning_schema_for_mode(mode)
+    messages = [("user", json.dumps({
+        "mode": mode,
+        "使用者原話（依時間順序）": state["userTurns"],
+        "上次方案（保留未變更設定，避免重複建議）": state.get("draft") or (
+            (state.get("priorPlanHistory") or [state.get("priorApprovedPlan")])[-1]),
+        **({"原版定時同步間隔（0 表示未選用）": state["priorSyncMinutes"]} if "priorSyncMinutes" in state else {}),
+        **({"原版建表後對話（供理解此次修改）": state["priorPostBuildChat"]}
+           if state.get("priorPostBuildChat") else {}),
+    }, ensure_ascii=False))]
+    draft = validated_response(client, "planning", planning_instructions(mode, capability), messages,
+                               schema, lambda value: checked_plan(value, schema), state, save)
+    if draft.pop("singleTable", False):
+        state["requestedMode"] = mode
+        state["mode"] = "quick"
+        for key in ("invitation", "submission", "syncMinutes", "accessWindows"):
+            draft.pop(key, None)
+    else:
+        state["mode"] = mode
+        state.pop("requestedMode", None)
+    if draft.get("invitation") != state.get("confirmedInvitation"):
+        state.pop("confirmedInvitation", None)
+    state["draft"] = draft
+    state["planTurn"] = len(state["userTurns"])
+    state.setdefault("planHistory", []).append(draft)
+    save()
+
+
+def plan_interactively(client, state, save, *, resuming=False, gui=False):
     split = state["mode"] != "quick"
-    schema = planning_schema_for_mode(state["mode"])
-    prompt = planning_instructions(state["mode"], capability)
     if split:
         if "approvedPlan" in state and (
             not state.get("confirmedInvitation") or state["confirmedInvitation"] != state.get("approvedInvitation")
@@ -390,24 +470,12 @@ def plan_interactively(client, state, save, capability, *, resuming=False, gui=F
         cached_draft = state.get("draft") or {}
         if (state.get("planTurn") != len(state["userTurns"]) or "statistics" not in cached_draft
                 or (split and "invitation" not in cached_draft)):
-            messages = [("user", json.dumps({
-                "mode": state["mode"], "使用者原話（依時間順序）": state["userTurns"],
-                "上次方案（保留未變更設定，避免重複建議）": state.get("draft") or (
-                    (state.get("priorPlanHistory") or [state.get("priorApprovedPlan")])[-1]),
-                **({"原版建表後對話（供理解此次修改）": state["priorPostBuildChat"]}
-                   if state.get("priorPostBuildChat") else {}),
-            }, ensure_ascii=False))]
-            state["draft"] = validated_response(
-                client, "planning", prompt, messages, schema,
-                lambda value: checked_plan(value, schema), state, save,
-            )
-            if state["draft"].get("invitation") != state.get("confirmedInvitation"):
-                state.pop("confirmedInvitation", None)
-            state["planTurn"] = len(state["userTurns"])
-            state.setdefault("planHistory", []).append(state["draft"])
-            save()
+            refresh_plan(client, state, save)
+            split = state["mode"] != "quick"
         draft = state["draft"]
         if state["planTurn"] != shown_turn:
+            if state.get("requestedMode") and not split:
+                print("\n" + SINGLE_TABLE_NOTICE)
             history = state.get("planHistory", [])
             previous = (history[-2] if len(history) > 1 else
                         (state.get("priorPlanHistory") or [None])[-1])
@@ -457,6 +525,11 @@ def print_plan(draft, previous, *, show_invitation=False):
         assignee, owner = submission_permissions(draft["submission"])
         print("\n送出權限\n填寫者自行送出：" + ("允許" if assignee else "停用")
               + "\n承辦人送出或代送：" + ("允許" if owner else "停用"))
+    if "syncMinutes" in draft and draft["syncMinutes"] != (previous or {}).get("syncMinutes"):
+        minutes = draft["syncMinutes"]
+        print("\n定時同步：" + (f"每 {minutes} 分鐘，由承辦人從「管理」啟用。" if minutes else "未選用。"))
+    if draft.get("accessWindows") != (previous or {}).get("accessWindows"):
+        print("\n" + "\n".join(access_window_review(draft.get("accessWindows", {}))))
     invitation = draft.get("invitation")
     if invitation is not None and (show_invitation or invitation != (previous or {}).get("invitation")):
         print("\n建表前核對邀請信\n" + format_invitation_review(invitation))
@@ -503,7 +576,7 @@ def run(args):
             source = parse_json((source_directory / "session.json").read_text(encoding="utf-8"))
             if not source.get("approvedPlan"):
                 raise ValueError("請選擇已確認方案的任務")
-            if args.mode and args.mode != source["mode"]:
+            if args.mode and mode_for_new_task(args.mode) != mode_for_new_task(source["mode"]):
                 raise ValueError("另建修訂版須保留原任務模式")
         prompt = "請描述你想修改的地方" if source else "請描述要建立的 Google 試算表"
         request = (args.request.read_text(encoding="utf-8-sig") if args.request
@@ -516,11 +589,11 @@ def run(args):
             for index, (name, (label, detail)) in enumerate(MODES.items(), 1):
                 print(f"{index}. {label}。{detail}")
             choices = {str(index): name for index, name in enumerate(MODES, 1)}
-            mode = choices.get(input("選擇模式 1、2 或 3\n> ").strip())
+            mode = choices.get(input("選擇模式 1 或 2\n> ").strip())
             if mode is None:
-                raise ValueError("請選擇 1、2 或 3")
+                raise ValueError("請選擇 1 或 2")
         else:
-            mode = args.mode
+            mode = mode_for_new_task(args.mode)
         run_id = uuid4().hex
         directory = OUTPUTS / run_id
         directory.mkdir(parents=True)
@@ -564,11 +637,13 @@ def revision_state(source_directory, source, run_id, request):
     if not request:
         raise ValueError("請描述想修改的內容")
     state = {
-        "runId": run_id, "mode": source["mode"],
+        "runId": run_id, "mode": mode_for_new_task(source["mode"]),
         "revisionOf": source["runId"], "priorApprovedPlan": source["approvedPlan"],
         "userTurns": [*source["userTurns"], request],
         "priorPlanHistory": [*source.get("priorPlanHistory", []), *source.get("planHistory", [])],
     }
+    if state["mode"] == "sync" and source.get("config"):
+        state["priorSyncMinutes"] = (source["config"].get("workflow") or {}).get("minutes", 0)
     if not source.get("planHistory") and source.get("draft"):
         state["priorPlanHistory"].append(source["draft"])
     history = source.get("priorPostBuildChat", []) + read_post_build_chat(source_directory)
@@ -597,9 +672,10 @@ def answer_post_build_question(directory, state, question, client):
               "即使判定要改表，也要等使用者在入口同意另建新版。"
               "新版不會修改既有試算表，也不會自動搬移舊表中後來填寫的資料。"
               "離題時簡短回到表格主題。\n"
-              f"目前模式：{MODES[state['mode']][0]}。\n{MODE_GUIDANCE}\n{STATISTICS_GUIDANCE}")
+              f"目前模式：{MODE_DETAILS[state['mode']][0]}。\n{MODE_GUIDANCE}\n{STATISTICS_GUIDANCE}")
     if state["mode"] != "quick":
-        prompt += "\n".join(("", SPLIT, POST_BUILD_MANAGEMENT, INVITATION_EDITING + INVITATION_VARIABLES))
+        prompt += "\n".join(("", SPLIT, POST_BUILD_MANAGEMENT, ACCESS_WINDOW_GUIDANCE, INVITATION_EDITING + INVITATION_VARIABLES))
+        prompt += "\n只有設定含 workflow.minutes 的分表有啟用同步的管理入口。若要補加此功能，須另建新版。"
     request = json.dumps({"已核准方案": state.get("approvedPlan", ""),
                           "建表設定": config, "最近的建表後對話": history[-12:],
                           "使用者最新訊息": question}, ensure_ascii=False)
@@ -624,10 +700,22 @@ def post_build_chat(directory, state, args):
     print("\n提問回復\n" + result["answer"].strip(), flush=True)
 
 
+def access_window_review(windows):
+    return [
+        f"{label}：{windows[action].get('start', '不限開始')} 至 {windows[action].get('end', '不限截止')}"
+        if action in windows else f"{label}：未設定時間限制"
+        for action, label in (("edit", "填寫時間"), ("submit", "自行送出時間"))
+    ]
+
+
 def generate_build_config(client, state, save):
     mode = state["mode"]
     schema = schema_for_mode(mode)
-    approved_submission = (state.get("draft") or {}).get("submission")
+    if mode != "quick":
+        schema["properties"]["workflow"]["properties"].pop("accessWindows")
+    draft = state.get("draft") or {}
+    approved_submission = draft.get("submission")
+    approved_sync = draft.get("syncMinutes") if mode == "sync" else None
     prompt = GENERATOR if mode == "quick" else "\n".join((GENERATOR, SPLIT_GENERATOR))
     messages = [("user", json.dumps({
         "mode": mode, "使用者原話": state["userTurns"], "已確認方案": state["approvedPlan"],
@@ -635,13 +723,21 @@ def generate_build_config(client, state, save):
         **({"核准的統計清單": state["approvedStatistics"]} if "approvedStatistics" in state else {}),
         **({"已核准的邀請信": state["approvedInvitation"]} if "approvedInvitation" in state else {}),
         **({"已核准的送出權限": approved_submission} if approved_submission is not None else {}),
+        **({"已核准的定時同步間隔（0 表示未選用）": approved_sync} if approved_sync is not None else {}),
         **({"原核准方案（僅供比對）": state["priorApprovedPlan"]} if "priorApprovedPlan" in state else {}),
     }, ensure_ascii=False))]
     def validate(value):
         if mode != "quick" and isinstance(value, dict) and isinstance(value.get("workflow"), dict):
             workflow = value["workflow"]
+            workflow.pop("accessWindows", None)
+            if draft.get("accessWindows"):
+                workflow["accessWindows"] = draft["accessWindows"]
             if approved_submission is not None:
                 workflow.update(approved_submission)
+            if approved_sync == 0:
+                workflow.pop("minutes", None)
+            elif approved_sync is not None:
+                workflow["minutes"] = approved_sync
             if "submissionActor" in workflow:
                 raise ValueError("$.workflow：新設定請使用兩個送出權限欄位，移除 submissionActor")
             if any(type(workflow.get(key)) is not bool for key in ("allowAssigneeSubmit", "allowOwnerSubmit")):
@@ -669,7 +765,7 @@ def run_session(directory, args):
     state_path = directory / "session.json"
     state = parse_json(state_path.read_text(encoding="utf-8"))
     mode = state["mode"]
-    if args.mode and args.mode != mode:
+    if args.mode and mode_for_new_task(args.mode) != mode_for_new_task(state.get("requestedMode", mode)):
         raise ValueError("續跑時須保留原本選擇的模式")
     if args.post_build_chat:
         return post_build_chat(directory, state, args)
@@ -679,9 +775,7 @@ def run_session(directory, args):
 
     if "config" not in state:
         client = Client(read_key(args), directory / "calls")
-        label, description = MODES[mode]
-        capability = f"已選定 {mode}（{label}）。{description}"
-        if not plan_interactively(client, state, save, capability, resuming=bool(args.resume), gui=args.gui):
+        if not plan_interactively(client, state, save, resuming=bool(args.resume), gui=args.gui):
             return
         generate_build_config(client, state, save)
     cloud_action = args.deploy_web or args.create_script_project or args.deploy
@@ -723,8 +817,9 @@ def run_session(directory, args):
               "請在專案設定連結 OAuth 用戶端所在的標準 Cloud 專案，並設定 PROTOTYPE_ADMIN_EMAIL。"
               "完成後用同一個任務資料夾加上 --deploy 續跑。")
     if args.deploy:
-        if submission_permissions(state["config"].get("workflow", {}))[0]:
-            raise ValueError("填寫者自行送出請使用 --deploy-web")
+        flow = state["config"].get("workflow", {})
+        if submission_permissions(flow)[0] or flow.get("accessWindows"):
+            raise ValueError("填寫者自行送出或分表時間限制請使用 --deploy-web")
         previous = state.get("cloud", {})
         script_id = (args.script_id or previous.get("scriptId")
                      or state.get("provisionedProject", {}).get("scriptId"))
@@ -759,7 +854,7 @@ def main():
     parser.add_argument("--file-title", help="首次部署使用的 Drive 檔名")
     parser.add_argument("--gui", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--post-build-chat", action="store_true", help=argparse.SUPPRESS)
-    parser.add_argument("--mode", choices=MODES, help="省略時由使用者選擇")
+    parser.add_argument("--mode", choices=MODE_DETAILS, metavar="{quick,sync}", help="省略時由使用者選擇")
     tier = parser.add_mutually_exclusive_group()
     tier.add_argument("--free-tier", action="store_true", help="使用 Free tier 專案的 Gemini API key")
     tier.add_argument("--paid-tier", action="store_true", help="使用付費專案的 Gemini API key，呼叫將計費")

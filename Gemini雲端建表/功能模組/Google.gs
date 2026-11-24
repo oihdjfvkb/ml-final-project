@@ -212,7 +212,7 @@ function createFromJson(jsonText) {
         const sheet = group.tabs.length ? child.insertSheet(name) : child.getSheets()[0].setName(name);
         writeTable_(sheet, config.columns, rows, config.mode);
         const editable = config.workflow.editColumns.map(id => sheet.getRange(2, plan.byId.get(id) + 1, rows.length));
-        privateSheetProtection_(sheet, owner, editable);
+        privateSheetProtection_(sheet, owner, accessState_(config.workflow, group, 'edit') === 'open' ? editable : []);
         group.tabs.push({id: sheet.getSheetId(), rows: rows.length});
       }
       saveJson_(groupKey_(jobId, index), group);
@@ -443,12 +443,13 @@ function writeSubmissionStatus_(sheet, rowIndices, statusColumn, status) {
   SpreadsheetApp.flush();
 }
 
-function reopenGroupData_(job, tabs, correction) {
+function reopenGroupData_(job, tabs, correction, group = {}) {
   const {config, owner} = job;
   const columns = config.workflow.editColumns.map(id => config.columns.findIndex(column => column.id === id) + 1);
+  const open = accessState_(config.workflow, group, 'edit') === 'open';
   for (const tab of tabs) {
     let editable = [];
-    if (!correction || correction.scope === 'all' || correction.sheetId === tab.sheet.getSheetId()) {
+    if (open && (!correction || correction.scope === 'all' || correction.sheetId === tab.sheet.getSheetId())) {
       editable = correction?.scope === 'cell' ? (correction.cells ?? [correction.cell]).map(cell => tab.sheet.getRange(cell)) :
         columns.map(column => tab.sheet.getRange(2, column, tab.rows));
     }
@@ -458,14 +459,17 @@ function reopenGroupData_(job, tabs, correction) {
 
 function submitFromLink(token) {
   return withLock_(() => {
-    return finalizeSubmission_(linkContext_(token));
+    return finalizeSubmission_(linkContext_(token), true);
   });
 }
 
-function finalizeSubmission_({job, key, group}) {
+function finalizeSubmission_({job, key, group}, fromAssignee = false) {
     if (group.status === 'complete') return {submitted: true};
     requireThat_(group.status !== 'returning', '分表正在退回補正，請等承辦人完成後再送出');
     const config = job.config;
+    if (fromAssignee && group.status === 'open') {
+      requireThat_(accessState_(config.workflow, group, 'submit') === 'open', '目前未開放自行送出，請聯絡承辦人');
+    }
     const master = masterContext_(job);
     const sheets = groupSheets_(group);
     if (group.status === 'open') {
@@ -480,7 +484,7 @@ function finalizeSubmission_({job, key, group}) {
       try {
         changes = workflowPlan_(config, master.rows, group.assignee, readGroup_(config, sheets), true);
       } catch (error) {
-        reopenGroupData_(job, sheets, group.correction);
+        reopenGroupData_(job, sheets, group.correction, group);
         SpreadsheetApp.flush();
         group.status = 'open';
         saveJson_(key, group);
@@ -506,7 +510,7 @@ function runSyncNow(jobId) {
 
 function syncJob_(jobId) {
   const job = readyJob_(jobId);
-  requireThat_(job.config.mode === 'sync', '只有持續同步模式可執行同步');
+  requireThat_(hasScheduledSync_(job.config), '此任務未選用定時同步');
   const master = masterContext_(job);
   const failures = [];
   let written = 0;
@@ -529,7 +533,7 @@ function installSyncSchedule(jobId) {
   return withLock_(() => {
     requireThat_(!properties_().getProperty('revision:retired'), '這版表格已停用');
     const job = readyJob_(jobId);
-    requireThat_(job.config.mode === 'sync', '只有持續同步模式可安裝排程');
+    requireThat_(hasScheduledSync_(job.config), '此任務未選用定時同步');
     const minutes = job.config.workflow.minutes;
     const existing = syncSchedules_().find(schedule => schedule.jobId === jobId);
     if (existing) {

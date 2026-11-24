@@ -77,8 +77,9 @@ def initialize_until_ready(token, state, save):
 
 def deploy_web_app(directory, access="MYSELF", prepared_script_id=None, initialize=False):
     config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
-    if submission_permissions(config.get("workflow", {}))[0]:
-        raise ValueError("填寫者自行送出請使用 Gemini 建表入口的 --deploy-web")
+    flow = config.get("workflow", {})
+    if submission_permissions(flow)[0] or flow.get("accessWindows"):
+        raise ValueError("填寫者自行送出或分表時間限制請使用 Gemini 建表入口的 --deploy-web")
     token = os.environ.get("APPS_SCRIPT_ACCESS_TOKEN", "").strip()
     if not token:
         raise ValueError("請設定具備 script.projects、script.deployments 權限的使用者 OAuth access token")
