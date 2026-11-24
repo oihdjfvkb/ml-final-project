@@ -24,8 +24,6 @@ function doGet(event) {
       <button id="revise">重新修改</button>
       <p id="revisionHint" hidden>回到建表助手，輸入要調整的內容，再點「送出回覆或提問」，確認後規劃新版。網頁版也可按「重新修改」。原表會保留，已填資料不會自動搬到新版。</p>
       <h2>使用說明</h2>
-      <pre id="guideText" style="white-space:pre-wrap"></pre>
-      <p>我也在你的 Google Drive 放了一份文字檔：</p>
       <a id="guideFile" target="_blank" rel="noopener"></a>
       <p id="oldFiles" hidden>你選擇清理上一版。核對新版及舊檔清單後，即可將舊檔移到垃圾桶。
         <a id="oldCleanup" target="_blank" rel="noopener">查看舊檔並選擇</a>
@@ -74,7 +72,6 @@ function doGet(event) {
           const master = document.getElementById('master');
           master.href = result.masterUrl;
           master.hidden = false;
-          document.getElementById('guideText').textContent = result.guideText;
           const guide = document.getElementById('guideFile');
           guide.href = result.guideUrl;
           guide.textContent = result.guideName;
@@ -88,7 +85,8 @@ function doGet(event) {
               method: 'POST',
               headers: {'Content-Type': 'text/plain'},
               body: JSON.stringify({runId: result.runId, done: result.done, count: result.count,
-                                    masterUrl: result.masterUrl, guideText: result.baseGuideText || result.guideText})
+                                    masterUrl: result.masterUrl, guideText: result.baseGuideText || result.guideText,
+                                    guideUrl: result.guideUrl})
             }).then(response => {
               if (!response.ok) throw new Error('建表助手未接受完成通知');
             }).catch(() => {
@@ -437,7 +435,7 @@ function applyGroupAccess_({job, key, group}, forceAction) {
     if (action === 'submit' && !assigneeCanSubmit_(flow)) continue;
     if (forceAction ? forceAction !== action : !accessWindow_(flow, group, action)) continue;
     const state = accessState_(flow, group, action);
-    group.accessApplied ??= {};
+    if (group.accessApplied == null) group.accessApplied = {};
     if (forceAction !== action && group.accessApplied[action] === state) continue;
     if (action === 'edit') {
       reopenGroupData_(job, groupSheets_(group), group.correction, group);
@@ -676,7 +674,7 @@ function setGroupAccess(jobId, index, version, action, override, customWindow) {
     requireThat_(action === 'edit' || (action === 'submit' && assigneeCanSubmit_(job.config.workflow)), '此操作未開放');
     requireThat_(['auto', 'open', 'closed'].includes(override), '開放設定無效');
     if (customWindow !== undefined) {
-      group.accessWindows ??= {};
+      if (group.accessWindows == null) group.accessWindows = {};
       if (customWindow === null) {
         delete group.accessWindows[action];
       } else {
@@ -690,7 +688,7 @@ function setGroupAccess(jobId, index, version, action, override, customWindow) {
         group.accessWindows[action] = window;
       }
     }
-    group.accessOverrides ??= {};
+    if (group.accessOverrides == null) group.accessOverrides = {};
     if (override === 'auto') delete group.accessOverrides[action];
     else group.accessOverrides[action] = override;
     saveJson_(key, group);

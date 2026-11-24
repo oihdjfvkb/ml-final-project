@@ -1,17 +1,21 @@
 import os
 import secrets
+from pathlib import Path
 from urllib.parse import urljoin
-from flask import Flask, jsonify, redirect, render_template, request, session, url_for
+from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 from web_auth import complete_google_login, configured_local_callback, get_google_login_url
 from web_service import (
     create_task,
+    delete_task,
+    dismiss_feedback_reminder,
     format_task_response,
     get_task_dir,
     shared_quick_request,
     handle_web_callback,
     list_user_tasks,
+    rename_task,
     reply_task,
     revise_task,
     start_async_build,
@@ -38,6 +42,14 @@ def current_user():
 @app.route("/")
 def index():
     return render_template("index.html", user=current_user())
+
+
+@app.get("/brand/<asset>")
+def brand_asset(asset):
+    names = {"logo.png": "織格_logo", "logo-name.png": "織格_logo_name"}
+    if asset not in names:
+        abort(404)
+    return send_from_directory(Path(app.root_path) / "logo_design", names[asset], mimetype="image/png")
 
 
 @app.route("/login")
@@ -117,6 +129,54 @@ def api_task_reply(run_id):
         return jsonify(res)
     except Exception as e:
         return jsonify({"error": str(e)}), 400
+
+
+@app.post("/api/tasks/<run_id>/rename")
+def api_rename_task(run_id):
+    user = current_user()
+    if not user:
+        return jsonify({"error": "請先登入"}), 401
+    data = request.get_json(silent=True)
+    try:
+        title = rename_task(user["user_id"], run_id, data.get("title") if isinstance(data, dict) else None)
+    except FileNotFoundError as error:
+        return jsonify({"error": str(error)}), 404
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except OSError:
+        return jsonify({"error": "任務正在更新，請稍後再試"}), 409
+    return jsonify({"title": title})
+
+
+@app.delete("/api/tasks/<run_id>")
+def api_delete_task(run_id):
+    user = current_user()
+    if not user:
+        return jsonify({"error": "請先登入"}), 401
+    try:
+        delete_task(user["user_id"], run_id)
+    except FileNotFoundError as error:
+        return jsonify({"error": str(error)}), 404
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    except OSError:
+        return jsonify({"error": "任務正在更新，請稍後再試"}), 409
+    return jsonify({"ok": True})
+
+
+@app.post("/api/tasks/<run_id>/feedback-reminder")
+def api_dismiss_feedback_reminder(run_id):
+    user = current_user()
+    if not user:
+        return jsonify({"error": "請先登入"}), 401
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or any(type(data.get(field)) is not bool for field in ("opened", "disable")):
+        return jsonify({"error": "無法儲存回饋提醒設定"}), 400
+    try:
+        dismiss_feedback_reminder(user["user_id"], run_id, data["opened"], data["disable"])
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    return jsonify({"ok": True})
 
 
 @app.post("/api/tasks/<run_id>/revise")

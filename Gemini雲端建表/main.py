@@ -320,16 +320,18 @@ def write_state(path, state):
 
 
 @contextmanager
-def session_lock(directory):
+def session_lock(directory, *, blocking=False):
     # OS releases the lock when the process exits, including after interruption.
     with (directory / ".lock").open("a+b") as handle:
         if os.name == "nt":
             import msvcrt
             handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if blocking else msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX if blocking else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (directory / "web-deleted.json").exists():
+            raise FileNotFoundError("找不到任務")
         yield
 
 

@@ -6,18 +6,30 @@ const vm = require('node:vm');
 
 const template = fs.readFileSync(path.join(__dirname, '..', 'Gemini雲端建表', 'templates', 'index.html'), 'utf8');
 const script = template.match(/<script>([\s\S]*?)<\/script>/)[1];
-assert.match(template, /<option value="quick">單表建置<\/option>/);
-assert.match(template, /<option value="sync">分表填寫與回收<\/option>/);
-assert.doesNotMatch(template, /<option value="submit">/);
+assert.match(template, /id="modeQuick" value="quick"/);
+assert.match(template, /id="modeSync" value="sync"/);
+assert.doesNotMatch(template, /name="mode"[^>]*value="submit"/);
 
 class Element {
-  constructor() { this.hidden = false; this.disabled = false; this.value = ''; this.checked = false; this.children = []; this.raw = ''; }
+  constructor() {
+    this.hidden = false; this.disabled = false; this.value = ''; this.checked = false;
+    this.children = []; this.raw = ''; this.bounds = {top: 0, bottom: 0};
+    this.parentElement = {clientHeight: 610};
+    this.style = {setProperty: (name, value) => { this.style[name] = value; }};
+    const classes = new Set();
+    this.classList = {toggle: name => classes.delete(name) ? false : Boolean(classes.add(name))};
+  }
   set textContent(value) { this.text = String(value); this.raw = this.text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'); }
   get textContent() { return this.text || ''; }
   get innerHTML() { return this.raw; }
   set innerHTML(value) { this.raw = value; }
   appendChild(value) { this.children.push(value); }
   focus() { this.focused = true; }
+  select() {}
+  setAttribute(name, value) { this[name] = value; }
+  getBoundingClientRect() { return this.bounds; }
+  showModal() { this.open = true; }
+  close() { this.open = false; }
 }
 
 function harness() {
@@ -27,12 +39,17 @@ function harness() {
   const calls = [];
   const confirms = [];
   const alerts = [];
-  const state = {nextReply: null, nextRevision: null, accept: false};
+  const state = {nextReply: null, nextRevision: null, nextTasks: [], nextName: '', accept: false};
   const context = vm.createContext({
     document: {getElementById: get, createElement: () => new Element()},
+    window: {addEventListener() {}},
+    URL,
+    getComputedStyle: () => ({lineHeight: '21px', borderTopWidth: '1px', borderBottomWidth: '1px', rowGap: '10px'}),
     fetch: async (url, options) => {
       calls.push({url, body: options?.body ? JSON.parse(options.body) : undefined});
-      const data = url.endsWith('/reply') ? state.nextReply : url.endsWith('/revise') ? state.nextRevision : {tasks: []};
+      const data = url.endsWith('/reply') ? state.nextReply :
+        url.endsWith('/revise') ? state.nextRevision :
+        url.endsWith('/rename') ? {title: state.nextName} : {tasks: state.nextTasks};
       assert.ok(data, `Unexpected request: ${url}`);
       return {ok: true, json: async () => data};
     },
@@ -41,6 +58,11 @@ function harness() {
     setInterval: () => 1, clearInterval: () => {},
   });
   vm.runInContext(script, context);
+  context.showMessage = async (message, options = {}) => {
+    if (options.confirm) { confirms.push(message); return state.accept; }
+    alerts.push(message);
+    return true;
+  };
   return {get, calls, confirms, alerts, state, run: source => vm.runInContext(source, context)};
 }
 
@@ -56,9 +78,102 @@ const completed = {
 };
 
 async function main() {
+  const guideTest = harness();
+  guideTest.run(`renderState(${JSON.stringify({...completed, completion: {...completed.completion,
+    guideUrl: 'https://drive.google.com/file/d/test/view', guideText: '不應直接顯示的完整說明',
+  }})})`);
+  assert.match(guideTest.get('statusBox').innerHTML, /開啟使用說明/);
+  assert.doesNotMatch(guideTest.get('statusBox').innerHTML, /不應直接顯示的完整說明/);
+  guideTest.run(`renderState(${JSON.stringify({...completed, completion: {...completed.completion,
+    guideUrl: 'https://evil.invalid/file',
+  }})})`);
+  assert.doesNotMatch(guideTest.get('statusBox').innerHTML, /evil\.invalid/);
+  const compose = harness();
+  compose.run('renderState(null)');
+  assert.equal(compose.get('modeSync').checked, true);
+  assert.equal(compose.get('modeText').textContent, '分表填寫與回收');
+  compose.run("selectMode('quick')");
+  assert.equal(compose.get('modeQuick').checked, true);
+  compose.run('newTask()');
+  assert.equal(compose.get('modeSync').checked, true);
+  const input = compose.get('promptInput');
+  input.value = '正在撰寫需求';
+  input.scrollHeight = 56;
+  compose.run("resizePrompt(byId('promptInput'))");
+  assert.equal(input.style.height, '79px');
+  input.scrollHeight = 1000;
+  compose.run("resizePrompt(byId('promptInput'))");
+  assert.equal(input.style.height, '200px');
+  compose.run("clearSentPrompt(byId('promptInput'), '先前已送出的需求')");
+  assert.equal(input.value, '正在撰寫需求');
+  compose.run("clearSentPrompt(byId('promptInput'), '正在撰寫需求')");
+  assert.equal(input.style.height, '');
+  assert.equal(input.value, '');
+  compose.run("selectMode('sync')");
+  assert.equal(compose.get('modeSync').checked, true);
+  assert.equal(compose.get('modeText').textContent, '分表填寫與回收');
+  compose.state.nextTasks = [{runId: 'original', title: '成績表'}];
+  await compose.run('refreshTaskList()');
+  compose.run(`renderState(${JSON.stringify({...draft, title: '成績表'})})`);
+  const openTask = compose.get('taskList').children[0].children[0];
+  assert.equal(openTask['aria-current'], 'true');
+  assert.equal(compose.get('taskHeading').textContent, '成績表');
+  compose.get('taskList').children[0].children[1].onclick();
+  compose.get('taskNameInput').value = '期末成績';
+  compose.state.nextName = '期末成績';
+  await compose.run('saveTaskName({preventDefault() {}})');
+  assert.equal(compose.get('taskHeading').textContent, '期末成績');
+  assert.equal(openTask.textContent, '期末成績');
+  compose.get('workspace').bounds.left = 0;
+  compose.get('taskSidebar').bounds.right = 280;
+  compose.run(`
+    const grip = {
+      setPointerCapture() { this.captured = true; },
+      hasPointerCapture() { return this.captured; },
+      releasePointerCapture() { this.captured = false; },
+    };
+    startSidebarDrag({button: 0, pointerId: 1, clientX: 280, currentTarget: grip});
+    resizeSidebar({pointerId: 1, clientX: 375, currentTarget: grip});
+  `);
+  assert.equal(compose.get('workspace').style['--task-width'], '300px');
+  compose.run('resizeSidebar({pointerId: 1, clientX: 100, currentTarget: grip})');
+  assert.equal(compose.get('taskToggle')['aria-expanded'], 'false');
+  compose.run('toggleTaskSidebar()');
+  assert.equal(compose.get('taskToggle')['aria-expanded'], 'true');
+
+  const feedback = harness();
+  feedback.run(`renderState(${JSON.stringify({...completed, feedbackReminder: {required: true}})})`);
+  assert.equal(feedback.get('feedbackDialog').open, true);
+  assert.equal(feedback.get('feedbackClose').hidden, true);
+  assert.equal(feedback.get('feedbackOptOut').hidden, true);
+  feedback.run('cancelFeedbackReminder({preventDefault() {}})');
+  await feedback.run('dismissFeedbackReminder()');
+  assert.equal(feedback.get('feedbackDialog').open, true);
+  assert.equal(feedback.calls.filter(call => call.url.endsWith('/feedback-reminder')).length, 0);
+  await feedback.run('openFeedbackForm()');
+  assert.equal(feedback.get('feedbackDialog').open, false);
+  assert.deepEqual(feedback.calls.at(-1).body, {opened: true, disable: false});
+  feedback.run('renderState(currentTask)');
+  assert.equal(feedback.get('feedbackDialog').open, false);
+  feedback.run(`renderState(${JSON.stringify({...completed, runId: 'third', feedbackReminder: {required: false}})})`);
+  assert.equal(feedback.get('feedbackOptOut').hidden, false);
+  feedback.get('feedbackDisable').checked = true;
+  await feedback.run('dismissFeedbackReminder(false)');
+  assert.equal(feedback.get('feedbackDialog').open, true);
+  assert.deepEqual(feedback.calls.at(-1).body, {opened: false, disable: true});
+  await feedback.run('dismissFeedbackReminder()');
+  assert.equal(feedback.get('feedbackDialog').open, false);
+
   const h = harness();
+  h.run(`renderState(${JSON.stringify({...draft, draft: {...draft.draft,
+    questions: ['成績是否限制在 0 至 100？'],
+    suggestions: ['<b>建議開啟定時同步</b>'],
+  }})})`);
+  assert.match(h.get('chatLog').innerHTML, /想請你確認的問題[\s\S]*成績是否限制在 0 至 100？/);
+  assert.match(h.get('chatLog').innerHTML, /可選改善[\s\S]*&lt;b&gt;建議開啟定時同步&lt;\/b&gt;/);
+  assert.equal(h.get('planArea').textContent, '成績表');
   h.run('renderState(null)');
-  assert.equal(h.get('btnReply').disabled, true);
+  assert.equal(h.get('btnReply').disabled, false);
   assert.equal(h.get('btnRevise').hidden, true);
   h.run(`renderState(${JSON.stringify(draft)})`);
   assert.equal(h.get('btnReply').disabled, false);
@@ -72,7 +187,7 @@ async function main() {
     assert.match(h.get('planArea').textContent, expected);
   }
   h.run(`renderState(${JSON.stringify({...draft, mode: 'submit'})})`);
-  assert.equal(h.get('modeSelect').value, 'sync');
+  assert.equal(h.get('modeSync').checked, true);
   h.run(`renderState(${JSON.stringify({...draft, invitationConfirmed: false})})`);
   assert.equal(h.get('btnPrepare').disabled, true);
   assert.equal(h.get('btnConfirmMail').hidden, false);
@@ -133,6 +248,8 @@ async function main() {
   assert.equal(h.calls.filter(c => c.url.endsWith('/revise')).length, 0);
   assert.equal(h.get('promptInput').value, '');
   assert.ok(h.get('chatLog').innerHTML.includes('&lt;b&gt;操作說明&lt;/b&gt;'));
+  assert.match(h.get('chatLog').innerHTML, /<img src="\/brand\/logo\.png" alt="織格"><div>&lt;b&gt;操作說明&lt;\/b&gt;/);
+  assert.doesNotMatch(h.get('chatLog').innerHTML, /AI 回覆：/);
 
   h.get('promptInput').value = '新增備註欄';
   h.state.nextReply = {...completed, postBuildChat: [{user: '新增備註欄', answer: '可規劃新版。', revisionRequested: true}]};
@@ -174,6 +291,7 @@ async function main() {
   vm.runInContext('isWebOwner_ = () => true', server);
   const html = vm.runInContext(`doGet({parameter:{localCallback:${JSON.stringify(callback)}}})`, server);
   assert.ok(!html.includes('回到本機建表視窗'));
+  assert.ok(!html.includes('id="guideText"'));
   const runner = {
     withSuccessHandler(handler) { this.success = handler; return this; },
     withFailureHandler(handler) { return this; },

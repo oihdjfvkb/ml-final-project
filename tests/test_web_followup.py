@@ -94,6 +94,122 @@ class WebFollowupTests(unittest.TestCase):
         self.assertIn("變更網站登入帳號", html)
         self.assertNotIn("若瀏覽器中的 Google 帳號不同", html)
 
+    def test_brand_images_are_available_on_login_and_workspace(self):
+        client = app.test_client()
+        base = "https://localhost"
+        login_page = client.get("/", base_url=base).get_data(as_text=True)
+        self.assertIn('/brand/logo-name.png', login_page)
+        with client.session_transaction(base_url=base) as session:
+            session["user"] = {"user_id": "accountA", "email": "owner@example.invalid"}
+        workspace = client.get("/", base_url=base).get_data(as_text=True)
+        self.assertIn('/brand/logo-name.png', workspace)
+        self.assertIn('/brand/logo.png', workspace)
+        for asset in ("logo.png", "logo-name.png"):
+            response = client.get("/brand/" + asset, base_url=base)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.mimetype, "image/png")
+            self.assertTrue(response.data.startswith(b"\x89PNG\r\n\x1a\n"))
+            response.close()
+        self.assertEqual(client.get("/brand/other.png", base_url=base).status_code, 404)
+
+    def test_feedback_and_bug_forms_are_available_before_and_after_login(self):
+        client = app.test_client()
+        base = "https://localhost"
+        for signed_in in (False, True):
+            if signed_in:
+                with client.session_transaction(base_url=base) as session:
+                    session["user"] = {"user_id": "accountA", "email": "owner@example.invalid"}
+            html = client.get("/", base_url=base).get_data(as_text=True)
+            self.assertIn('href="https://forms.gle/8nVMoqrnvL5oDpWdA"', html)
+            self.assertIn('href="https://forms.gle/ydR1tWtpt4u2y1b96"', html)
+            self.assertIn("錯誤回報", html)
+
+    def test_feedback_reminder_counts_successes_and_saves_per_account_preferences(self):
+        def complete(account, run_id):
+            directory = service.get_task_dir(account, run_id)
+            directory.mkdir(parents=True, exist_ok=True)
+            receipt = service._save_web_completion(directory, {}, {
+                "runId": run_id, "done": True, "guideText": "示範",
+            })
+            return service.feedback_reminder(directory, receipt)
+
+        legacy_receipt = {"runId": "original", "done": True}
+        self.assertIsNone(service.feedback_reminder(self.directory, legacy_receipt))
+        service.get_task_dir("accountA", "failed").mkdir()
+        for number in range(2, 16):
+            reminder = complete("accountA", f"task{number}")
+            self.assertEqual(reminder, {"required": False} if number in (3, 5, 10, 15) else None)
+            if number == 3:
+                self.assertEqual(complete("accountA", "task3"), reminder)
+
+        self.assertEqual(complete("accountB", "first"), {"required": True})
+        client = app.test_client()
+        base_url = "https://localhost"
+        with client.session_transaction(base_url=base_url) as session:
+            session["user"] = {"user_id": "accountB"}
+        url = "/api/tasks/first/feedback-reminder"
+        self.assertEqual(client.post(url, base_url=base_url, json={"opened": False, "disable": False}).status_code, 400)
+        self.assertEqual(client.post(url, base_url=base_url, json={"opened": True, "disable": True}).status_code, 400)
+        self.assertEqual(client.post(url, base_url=base_url, json={"opened": True, "disable": False}).status_code, 200)
+        self.assertIsNone(complete("accountB", "first"))
+        service.dismiss_feedback_reminder("accountA", "task15", opened=False, disable=True)
+        for number in range(16, 21):
+            self.assertIsNone(complete("accountA", f"task{number}"))
+        self.assertIsNone(complete("accountB", "second"))
+        self.assertEqual(complete("accountB", "third"), {"required": False})
+
+    def test_default_task_title_keeps_first_line_without_truncation(self):
+        text = "需要建立一份較長的成績登記表來收集各位教授填寫的學生資料"
+        state = {"userTurns": [text + "\n其他細節"]}
+        self.assertEqual(service.task_title(state), text)
+
+    def test_delete_task_removes_local_record_and_keeps_completed_count(self):
+        client = app.test_client()
+        base_url = "https://localhost"
+        url = "/api/tasks/original"
+        self.assertEqual(client.delete(url, base_url=base_url).status_code, 401)
+        with client.session_transaction(base_url=base_url) as session:
+            session["user"] = {"user_id": "accountB"}
+        self.assertEqual(client.delete(url, base_url=base_url).status_code, 404)
+        with client.session_transaction(base_url=base_url) as session:
+            session["user"] = {"user_id": "accountA"}
+        service._set_progress(self.directory, "running", "正在建表")
+        self.assertEqual(client.delete(url, base_url=base_url).status_code, 400)
+        service._set_progress(self.directory, "completed", "完成")
+        self.assertEqual(client.delete(url, base_url=base_url).status_code, 200)
+        self.assertEqual(service.list_user_tasks("accountA"), [])
+        self.assertEqual(client.get(url, base_url=base_url).status_code, 404)
+        self.assertFalse(self.directory.exists())
+        self.assertEqual(json.loads((self.outputs / "accountA" / "feedback-preferences.json").read_text(encoding="utf-8"))["completedCount"], 1)
+        next_task = service.get_task_dir("accountA", "next")
+        next_task.mkdir()
+        receipt = service._save_web_completion(next_task, {}, {"runId": "next", "done": True, "guideText": "測試"})
+        self.assertEqual(receipt["feedbackOrdinal"], 2)
+
+    def test_delete_can_finish_cleanup_of_old_hidden_task(self):
+        main.write_state(self.directory / "web-deleted.json", {"deleted": True})
+        service.delete_task("accountA", "original")
+        self.assertFalse(self.directory.exists())
+
+    def test_rename_task_is_private_and_preserves_spreadsheet_title(self):
+        client = app.test_client()
+        base_url = "https://localhost"
+        url = "/api/tasks/original/rename"
+        self.assertEqual(client.post(url, base_url=base_url, json={"title": "新名稱"}).status_code, 401)
+        with client.session_transaction(base_url=base_url) as session:
+            session["user"] = {"user_id": "accountB"}
+        self.assertEqual(client.post(url, base_url=base_url, json={"title": "新名稱"}).status_code, 404)
+        self.assertOriginalUnchanged()
+        with client.session_transaction(base_url=base_url) as session:
+            session["user"] = {"user_id": "accountA"}
+        self.assertEqual(client.post(url, base_url=base_url, json={"title": "  "}).status_code, 400)
+        result = client.post(url, base_url=base_url, json={"title": "  期末成績任務  "})
+        self.assertEqual(result.get_json(), {"title": "期末成績任務"})
+        detail = client.get("/api/tasks/original", base_url=base_url).get_json()
+        self.assertEqual(detail["title"], "期末成績任務")
+        self.assertEqual(detail["defaultTitle"], "原版成績表")
+        self.assertEqual(service.list_user_tasks("accountA")[0]["title"], "期末成績任務")
+
     def test_deployment_authorization_checks_google_account(self):
         token_dir = self.outputs / "tokens"
         token_dir.mkdir()

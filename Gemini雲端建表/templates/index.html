@@ -3,110 +3,311 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>AI 試算表助手（Web 雛形）</title>
+  <title>織格 Gridloom</title>
   <style>
-    :root { --primary: #1a73e8; --bg: #f4f6f9; --card: #ffffff; --text: #1f2937; --border: #e5e7eb; }
+    :root {
+      --primary: #365b43;
+      --bg: #f5f3ea;
+      --card: #fffdf7;
+      --text: #28392e;
+      --muted: #526052;
+      --border: #cbd5c5;
+    }
     * { box-sizing: border-box; font-family: "Microsoft JhengHei", system-ui, sans-serif; }
     body { margin: 0; background: var(--bg); color: var(--text); font-size: 14px; }
 
     /* 頂部導覽列：縮小高度與字級 */
     header { background: var(--card); border-bottom: 1px solid var(--border); padding: 8px 20px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
-    .brand { font-weight: 700; font-size: 1.05rem; color: var(--primary); }
+    .brand { display: block; width: 180px; max-width: 100%; height: auto; }
 
     /* 按鈕樣式：緊湊化 */
     .btn { background: var(--primary); color: #fff; border: none; padding: 7px 14px; border-radius: 6px; cursor: pointer; font-size: 0.9rem; text-decoration: none; display: inline-block; }
     [hidden] { display: none !important; }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-outline { background: transparent; color: var(--primary); border: 1px solid var(--primary); }
-    .btn-success { background: #16a34a; }
+    .btn-success { background: #3f6946; }
 
-    /* 主容器：電腦與筆電維持左右雙欄 */
-    .container { max-width: 1360px; margin: 0 auto; padding: 14px 20px; display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+    .workspace {
+      --task-width: 224px;
+      --rail-width: calc(var(--task-width) / 4);
+      display: grid;
+      grid-template-columns: var(--rail-width) var(--task-width) minmax(0, 1fr) minmax(0, 1fr);
+      grid-template-areas: "rail tasks chat plan";
+      align-items: start;
+      min-height: 100dvh;
+    }
+    .workspace.tasks-collapsed { grid-template-columns: var(--rail-width) 0 minmax(0, 1fr) minmax(0, 1fr); }
+    .workspace.tasks-collapsed .task-sidebar { display: none; }
+    .rail, .task-sidebar { position: sticky; top: 0; height: 100dvh; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+    .rail { --rail-button-size: min(44px, calc(var(--rail-width) - 9px)); grid-area: rail; z-index: 2; padding: 16px 4px; background: #dce7d7; border-right: 1px solid #bfcfbb; }
+    .rail-square {
+      display: grid;
+      align-content: center;
+      justify-items: center;
+      align-self: center;
+      width: var(--rail-button-size);
+      aspect-ratio: 1;
+      padding: 0;
+      font-size: 0.78rem;
+      line-height: 1.15;
+      white-space: nowrap;
+    }
+    .rail-footer { margin-top: auto; display: grid; justify-items: center; gap: 8px; }
+    .rail-logo { display: block; width: min(36px, var(--rail-button-size)); height: auto; }
+    .feedback-link { position: relative; isolation: isolate; border-color: #9a5c35; border-width: 2px; color: #743f22; }
+    .feedback-sparkles { position: absolute; inset: 0; pointer-events: none; z-index: -1; }
+    .feedback-sparkles span {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 0;
+      height: 0;
+      border-left: var(--spark-width) solid transparent;
+      border-right: var(--spark-width) solid transparent;
+      border-bottom: var(--spark-height) solid var(--spark-color);
+      opacity: 0;
+      animation: feedback-drift var(--duration) ease-out var(--delay) infinite;
+    }
+    .feedback-sparkles span:nth-child(1) { --spark-width: 3px; --spark-height: 6px; --spark-color: #a25932; --start-x: -32px; --start-y: -32px; --x: -47px; --y: -47px; --turn: -25deg; --duration: 4.7s; --delay: -1.2s; }
+    .feedback-sparkles span:nth-child(2) { --spark-width: 4px; --spark-height: 8px; --spark-color: #876d27; --start-x: 33px; --start-y: -33px; --x: 51px; --y: -46px; --turn: 35deg; --duration: 5.3s; --delay: -3.1s; }
+    .feedback-sparkles span:nth-child(3) { --spark-width: 2px; --spark-height: 5px; --spark-color: #835e50; --start-x: -33px; --start-y: 5px; --x: -61px; --y: 13px; --turn: 75deg; --duration: 5.8s; --delay: -4.3s; }
+    .feedback-sparkles span:nth-child(4) { --spark-width: 3px; --spark-height: 7px; --spark-color: #ad6334; --start-x: 34px; --start-y: 5px; --x: 62px; --y: 18px; --turn: 115deg; --duration: 4.9s; --delay: -2.6s; }
+    .feedback-sparkles span:nth-child(5) { --spark-width: 4px; --spark-height: 7px; --spark-color: #7c702e; --start-x: 0px; --start-y: -34px; --x: 5px; --y: -65px; --turn: 160deg; --duration: 5.6s; --delay: -0.5s; }
+    .feedback-sparkles span:nth-child(6) { --spark-width: 2px; --spark-height: 5px; --spark-color: #926044; --start-x: 10px; --start-y: 33px; --x: 19px; --y: 61px; --turn: -70deg; --duration: 5.1s; --delay: -3.8s; }
+    .feedback-sparkles span:nth-child(7) { --spark-width: 3px; --spark-height: 6px; --spark-color: #985a3e; --start-x: 14px; --start-y: -33px; --x: 29px; --y: -63px; --turn: 55deg; --duration: 5.4s; --delay: -2.1s; }
+    .feedback-sparkles span:nth-child(8) { --spark-width: 2px; --spark-height: 4px; --spark-color: #8a6e32; --start-x: -12px; --start-y: 33px; --x: -25px; --y: 63px; --turn: -115deg; --duration: 4.6s; --delay: -3.4s; }
+    .feedback-sparkles span:nth-child(9) { --spark-width: 4px; --spark-height: 8px; --spark-color: #a56236; --start-x: 35px; --start-y: -8px; --x: 60px; --y: -19px; --turn: 95deg; --duration: 5.9s; --delay: -0.8s; }
+    .feedback-sparkles span:nth-child(10) { --spark-width: 2px; --spark-height: 5px; --spark-color: #996044; --start-x: -10px; --start-y: -33px; --x: -23px; --y: -66px; --turn: 90deg; --duration: 5.2s; --delay: -1.7s; }
+    .feedback-sparkles span:nth-child(11) { --spark-width: 4px; --spark-height: 7px; --spark-color: #8d6835; --start-x: -35px; --start-y: -7px; --x: -63px; --y: -20px; --turn: -80deg; --duration: 5.6s; --delay: -2.8s; }
+    .feedback-sparkles span:nth-child(12) { --spark-width: 3px; --spark-height: 5px; --spark-color: #a85f37; --start-x: 33px; --start-y: -33px; --x: 49px; --y: -49px; --turn: 120deg; --duration: 4.8s; --delay: -3.3s; }
+    .feedback-sparkles span:nth-child(13) { --spark-width: 2px; --spark-height: 4px; --spark-color: #876d27; --start-x: 33px; --start-y: 12px; --x: 60px; --y: 26px; --turn: -45deg; --duration: 5.7s; --delay: -4.4s; }
+    .feedback-sparkles span:nth-child(14) { --spark-width: 3px; --spark-height: 7px; --spark-color: #835e50; --start-x: -32px; --start-y: -32px; --x: -45px; --y: -50px; --turn: 140deg; --duration: 5.1s; --delay: -2.3s; }
+    .feedback-sparkles span:nth-child(15) { --spark-width: 4px; --spark-height: 8px; --spark-color: #a25932; --start-x: -9px; --start-y: 35px; --x: -20px; --y: 62px; --turn: 60deg; --duration: 5.5s; --delay: -4.0s; }
+    @keyframes feedback-drift {
+      0% { opacity: 0.85; transform: translate(calc(-50% + var(--start-x)), calc(-50% + var(--start-y))) rotate(0deg); }
+      78% { opacity: 0.7; }
+      95% { opacity: 0; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) rotate(var(--turn)); }
+      100% { opacity: 0; transform: translate(calc(-50% + var(--x)), calc(-50% + var(--y))) rotate(var(--turn)); }
+    }
+    @media (prefers-reduced-motion: reduce) { .feedback-sparkles { display: none; } }
+    .click-sparkles { position: fixed; inset: 0; z-index: 2147483647; pointer-events: none; overflow: hidden; }
+    .click-sparkle {
+      position: absolute;
+      width: 0;
+      height: 0;
+      border-left: var(--size) solid transparent;
+      border-right: var(--size) solid transparent;
+      border-bottom: calc(var(--size) * 2) solid var(--color);
+      opacity: 0;
+      animation: click-drift 850ms ease-out forwards;
+    }
+    @keyframes click-drift {
+      0% { opacity: 0.9; transform: translate(-50%, -50%) rotate(0deg); }
+      100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) rotate(var(--rotation)); }
+    }
+    @media (prefers-reduced-motion: reduce) { .click-sparkles { display: none; } }
+    .account-menu { position: relative; }
+    .account-avatar {
+      display: grid;
+      place-items: center;
+      width: min(36px, var(--rail-button-size));
+      aspect-ratio: 1;
+      border-radius: 50%;
+      background: #526c4e;
+      color: white;
+      font-weight: 700;
+      cursor: pointer;
+      list-style: none;
+    }
+    .account-avatar::-webkit-details-marker { display: none; }
+    .account-popover { position: absolute; left: calc(100% + 6px); bottom: 0; width: min(260px, calc(100vw - 70px)); padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card); box-shadow: 0 2px 12px rgb(0 0 0 / 14%); overflow-wrap: anywhere; }
+    .account-menu a { display: block; color: var(--primary); margin: 7px 0; overflow-wrap: anywhere; }
+    .task-sidebar { grid-area: tasks; padding: 16px 14px 14px; background: #eef2e7; border-right: 1px solid #d1dacb; }
+    .task-sidebar .brand { width: 100%; }
+    .mode-choices { margin: 0; padding: 0; border: 0; min-width: 0; }
+    .mode-choices legend { padding: 0; font-size: 1rem; color: var(--primary); font-weight: 700; margin-bottom: 4px; }
+    .mode-choices label { margin: 0; padding: 5px 2px; color: var(--primary); cursor: pointer; }
+    .mode-choices:disabled label { cursor: default; opacity: 0.72; }
+    .mode-choices input { margin: 0 4px 0 0; vertical-align: middle; }
+    .task-list { min-height: 0; overflow: auto; }
+    .task-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; border-radius: 8px; }
+    .task-row.is-current { background: #d5e4cf; }
+    .task-row:hover { background: #e1ebdb; }
+    .task-row button { background: none; border: 0; color: inherit; cursor: pointer; padding: 9px 7px; }
+    .task-row button:disabled { opacity: 0.6; cursor: default; }
+    .task-name { display: block; min-width: 0; width: 100%; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .task-rename { font-size: 0.92rem; }
+    .task-delete { font-size: 0.92rem; }
+    .task-grip { position: absolute; right: -3px; top: 0; bottom: 0; width: 7px; cursor: ew-resize; touch-action: none; z-index: 1; }
+    .task-grip:hover, .task-grip:active { background: var(--primary); }
+    .conversation-card { grid-area: chat; }
+    .plan-card { grid-area: plan; }
+    .conversation-card, .plan-card { margin: 16px 10px; min-width: 0; }
+    #taskHeading { overflow-wrap: anywhere; }
+    .composer-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 34px; }
+    .composer-mode { margin-right: auto; color: var(--muted); }
 
-    /* 僅在真正的手機窄螢幕（<= 640px）才切換為單欄 */
+    .conversation {
+      --default-chat-height: clamp(480px, 55vh, 640px);
+      --prompt-min-height: calc(3em + 16px);
+      --conversation-gap: 10px;
+      display: grid;
+      grid-template-rows: minmax(0, 1fr) auto;
+      gap: var(--conversation-gap);
+      height: calc(var(--default-chat-height) + var(--prompt-min-height) + var(--conversation-gap));
+      margin-bottom: 10px;
+      font-size: 0.9rem;
+      line-height: 1.5;
+    }
+    .chat-box { overflow: auto; background: #f6f8f0; padding: 10px; border-radius: 6px; border: 1px solid var(--border); white-space: pre-wrap; overflow-wrap: anywhere; }
+    .plan-card { min-width: 0; overflow-wrap: anywhere; }
+
+    @media (min-width: 981px) {
+      .card.conversation-card, .card.plan-card {
+        height: calc(100dvh - 32px);
+        min-height: 0;
+      }
+      .card.conversation-card {
+        display: flex;
+        flex-direction: column;
+        margin-right: 0;
+        border-radius: 10px 0 0 10px;
+      }
+      .conversation-card .conversation {
+        flex: 1 1 0;
+        height: auto;
+        min-height: calc(var(--prompt-min-height) * 3 + var(--conversation-gap));
+      }
+      .card.plan-card { margin-left: 0; overflow: auto; border-left: 1px solid var(--border); border-radius: 0 10px 10px 0; }
+      #postBuildHint { max-height: 20vh; overflow: auto; }
+    }
+
+    @media (max-width: 980px) {
+      .workspace, .workspace.tasks-collapsed { grid-template-columns: minmax(0, 1fr) minmax(0, 4fr); grid-template-areas: "rail tasks" "chat chat" "plan plan"; }
+      .workspace.tasks-collapsed { grid-template-areas: "rail rail" "chat chat" "plan plan"; }
+      .rail, .task-sidebar { position: relative; min-height: 0; height: auto; }
+      .rail { --rail-button-size: 44px; align-self: stretch; }
+      .workspace.tasks-collapsed .rail { flex-direction: row; align-items: center; flex-wrap: wrap; padding: 8px; }
+      .workspace.tasks-collapsed .rail-footer { margin: 0 0 0 auto; display: flex; align-items: center; }
+      .workspace.tasks-collapsed .account-popover { left: auto; right: 0; top: calc(100% + 6px); bottom: auto; }
+      .task-list { max-height: 26dvh; }
+      .task-grip { display: none; }
+    }
+
     @media (max-width: 640px) {
-      .container { grid-template-columns: 1fr; padding: 10px; gap: 12px; }
       select, textarea, input[type="text"], .btn { font-size: 16px; padding: 10px; }
+      .conversation { --default-chat-height: clamp(360px, 52vh, 520px); font-size: 16px; }
     }
 
     /* 卡片與表單元件：減少多餘留白，讓一屏可看完 */
     .card { background: var(--card); border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
     h3 { margin: 0 0 10px 0; font-size: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
-    label { display: block; font-size: 0.85rem; color: #4b5563; margin-bottom: 4px; }
-    select, textarea, input[type="text"] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; font-size: 0.9rem; margin-bottom: 10px; }
+    #planTitle { margin-bottom: 2px; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
+    select, textarea, input[type="text"] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fffef9; color: var(--text); font-size: 0.9rem; margin-bottom: 10px; }
+    input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
+    :focus-visible { outline: 2px solid #496d42; outline-offset: 2px; }
+    textarea::placeholder, input::placeholder { color: #66715f; opacity: 1; }
     textarea { min-height: 68px; resize: vertical; }
+    #promptInput {
+      font-size: inherit;
+      line-height: inherit;
+      padding-block: 7px;
+      margin: 0;
+      min-height: var(--prompt-min-height);
+      resize: none;
+      overflow-y: auto;
+      scrollbar-gutter: stable;
+    }
 
-    /* 對話與預覽框：限制高度並開啟捲軸 */
-    .chat-box { max-height: 210px; overflow-y: auto; background: #f9fafb; padding: 10px; border-radius: 6px; border: 1px solid var(--border); margin-bottom: 10px; white-space: pre-wrap; line-height: 1.45; font-size: 0.9rem; }
-    .msg-user { color: #1d4ed8; font-weight: 600; margin-top: 6px; }
-    .badge { display: inline-block; background: #e0f2fe; color: #0369a1; padding: 3px 10px; border-radius: 99px; font-size: 0.82rem; }
-    .alert { padding: 10px 12px; border-radius: 6px; background: #eff6ff; border-left: 4px solid var(--primary); margin: 10px 0; white-space: pre-wrap; font-size: 0.88rem; }
-    .alert-warn { background: #fef2f2; border-left-color: #dc2626; color: #991b1b; }
-    .alert-ok { background: #f0fdf4; border-left-color: #16a34a; color: #166534; }
-    .account-notice { max-width: 1320px; margin: 12px auto 0; padding: 0 12px; }
-    .account-notice .alert { white-space: normal; margin: 0; }
+    .msg-user { width: fit-content; max-width: 71.4286%; margin: 10px 0 12px auto; color: #3e251a; font-weight: 600; }
+    .msg-user-content { padding: 9px 12px; border: 1px solid #c4d7bc; border-radius: 12px; background: #f9fbf4; overflow-wrap: anywhere; }
+    .msg-assistant { margin: 10px 0 12px; }
+    .msg-assistant img { display: block; width: 26px; height: 26px; margin-bottom: 6px; }
+    .welcome-title, .welcome-tagline { color: var(--primary); font-weight: 700; }
+    .alert { padding: 10px 12px; border-radius: 6px; background: #eaf1e4; border-left: 4px solid var(--primary); margin: 10px 0; white-space: pre-wrap; font-size: 0.88rem; }
+    .alert-warn { background: #f8eee3; border-left-color: #9b5c36; color: #743c21; }
+    .alert-ok { background: #e8f1e3; border-left-color: #4d754c; color: #315735; }
+    dialog { width: min(460px, calc(100% - 24px)); border: 1px solid var(--border); border-radius: 10px; padding: 20px; background: var(--card); color: var(--text); }
+    dialog::backdrop { background: rgb(37 52 38 / 55%); }
+    dialog h2 { margin-top: 0; font-size: 1.1rem; }
+    .dialog-brand { display: block; width: 32px; height: 32px; margin-bottom: 12px; }
+    #messageText { white-space: pre-wrap; overflow-wrap: anywhere; }
+    .feedback-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    #feedbackOptOut { margin: 14px 0 0; }
   </style>
 </head>
 <body>
+{% set feedback_url = "https://forms.gle/8nVMoqrnvL5oDpWdA" %}
+{% set bug_report_url = "https://forms.gle/ydR1tWtpt4u2y1b96" %}
+{% if not user %}
 <header>
-  <div class="brand">📊 AI 試算表助手（跨裝置 Web 雛形）</div>
+  <img class="brand" src="{{ url_for('brand_asset', asset='logo-name.png') }}" alt="織格 Gridloom">
   <div>
-    {% if user %}
-      <span class="badge">{{ user.email }}</span>
-      <a href="/logout" class="btn btn-outline" style="padding:5px 10px; margin-left:8px;">登出</a>
-    {% else %}
-      <a href="/login" class="btn">使用 Google 帳號登入</a>
-    {% endif %}
+    <a href="{{ feedback_url }}" class="btn btn-outline" target="_blank" rel="noopener noreferrer">填寫使用回饋</a>
+    <a href="{{ bug_report_url }}" class="btn btn-outline" target="_blank" rel="noopener noreferrer">填寫錯誤回報</a>
+    <a href="/login" class="btn">使用 Google 帳號登入</a>
   </div>
 </header>
 
-{% if not user %}
   <div style="max-width:520px; margin:60px auto; padding:20px;">
     <div class="card" style="text-align:center;">
-      <h2>歡迎使用 AI 雲端建表</h2>
-      <p style="color:#4b5563;">登入後系統將自動隔離您的任務紀錄，並直接把試算表建立在您的 Google 雲端硬碟中。</p>
+      <h2 class="welcome-title">歡迎使用織格</h2>
+      <p class="welcome-tagline">跟 AI 聊需求，建出你的試算表</p>
+      <p style="color:var(--muted);">登入後系統將自動隔離您的任務紀錄，並直接把試算表建立在您的 Google 雲端硬碟中。</p>
       <p>請選擇要存放試算表的 Google 帳號。後續 Google 建表授權也要使用同一個信箱。</p>
       <a href="/login" class="btn" style="margin-top:10px;">使用 Google 帳號登入並授權</a>
     </div>
   </div>
 {% else %}
-  <aside class="account-notice">
-    <div class="alert">本次建表帳號 <strong id="buildAccount">{{ user.email }}</strong>。
-      <a href="/login">變更網站登入帳號</a>
-    </div>
-  </aside>
-  <div class="container">
-    <!-- 左欄：需求輸入與對話 -->
-    <div class="card">
-      <h3>1. 需求規劃與多輪對話</h3>
-      <div style="display:flex; gap:8px; margin-bottom:10px;">
-        <select id="historySelect" onchange="loadTask(this.value)" style="margin:0;">
-          <option value="">-- 建立新任務，或選擇歷史任務 --</option>
-        </select>
+  <main class="workspace" id="workspace">
+    <nav class="rail" aria-label="工作區操作">
+      <button type="button" class="btn rail-square" id="newTaskButton" aria-label="新增任務" onclick="newTask()"><span>新增</span><span>任務</span></button>
+      <button type="button" class="btn btn-outline rail-square" id="taskToggle" aria-controls="taskSidebar" aria-expanded="true" aria-label="收起側欄" onclick="toggleTaskSidebar()"><span id="taskToggleVerb">收起</span><span>側欄</span></button>
+      <div class="rail-footer">
+        <a href="{{ feedback_url }}" class="btn btn-outline rail-square feedback-link" aria-label="填寫使用回饋" target="_blank" rel="noopener noreferrer"><span>使用</span><span>回饋</span><span class="feedback-sparkles" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></a>
+        <a href="{{ bug_report_url }}" class="btn btn-outline rail-square" aria-label="填寫錯誤回報" target="_blank" rel="noopener noreferrer"><span>錯誤</span><span>回報</span></a>
+        <details class="account-menu">
+          <summary class="account-avatar" title="{{ user.email }}" aria-label="登入帳號 {{ user.email }}">{{ ((user.name or user.email or '帳') | trim | first | default('帳')) | upper }}</summary>
+          <div class="account-popover">
+            <strong id="buildAccount">{{ user.email }}</strong>
+            <a href="/login">變更網站登入帳號</a>
+            <a href="/logout">登出</a>
+          </div>
+        </details>
+        <img class="rail-logo" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
       </div>
-      <label>選擇建表模式</label>
-      <select id="modeSelect">
-        <option value="quick">單表建置</option>
-        <option value="sync">分表填寫與回收</option>
-      </select>
-      <div class="chat-box" id="chatLog">請在下方輸入想建立的試算表需求...</div>
-      <textarea id="promptInput" rows="3" placeholder="例如：做一份活動報名表，欄位有姓名、班級和參加狀態（參加/候補/取消），統計參加人數。"></textarea>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
-        <button class="btn" id="btnStart" onclick="startTask()">開始新任務</button>
-        <button class="btn btn-outline" id="btnReply" onclick="replyTask()" disabled>送出回覆或提問</button>
+    </nav>
+
+    <aside class="task-sidebar" id="taskSidebar" aria-label="任務">
+      <img class="brand" src="{{ url_for('brand_asset', asset='logo-name.png') }}" alt="織格 Gridloom">
+      <fieldset class="mode-choices" id="modeChoices">
+        <legend>建表模式</legend>
+        <label><input type="radio" name="mode" id="modeQuick" value="quick" onchange="selectMode(this.value)">單表建置</label>
+        <label><input type="radio" name="mode" id="modeSync" value="sync" onchange="selectMode(this.value)" checked>分表填寫與回收</label>
+      </fieldset>
+      <nav class="task-list" id="taskList" aria-label="全部任務"></nav>
+      <div class="task-grip" onpointerdown="startSidebarDrag(event)" onpointermove="resizeSidebar(event)" onpointerup="finishSidebarDrag(event)" onpointercancel="finishSidebarDrag(event)"></div>
+    </aside>
+
+    <section class="card conversation-card" id="conversationCard" aria-labelledby="taskHeading">
+      <h3 id="taskHeading">新任務</h3>
+      <div class="conversation">
+        <div class="chat-box" id="chatLog">請在下方輸入想建立的試算表需求...</div>
+        <textarea id="promptInput" rows="2" oninput="resizePrompt(this)" placeholder="例如：做一份活動報名表，欄位有姓名、班級和參加狀態（參加/候補/取消），統計參加人數。"></textarea>
+      </div>
+      <div class="composer-actions">
+        <span class="composer-mode">目前模式 <strong id="modeText">分表填寫與回收</strong></span>
         <button class="btn btn-outline" id="btnRevise" onclick="reviseTask()" hidden>重新修改</button>
+        <button type="button" class="btn" id="btnReply" onclick="sendPrompt()">傳送</button>
       </div>
       <p id="postBuildHint" hidden>可繼續詢問操作方式；要改表，請輸入修改內容後按「重新修改」。確認新版方案後才會另建表格，已填資料不會自動搬移。</p>
-    </div>
+    </section>
 
     <!-- 右欄：方案預覽與雲端部署 -->
-    <div class="card">
-      <h3>2. 方案確認與雲端建表</h3>
-      <div id="planArea" style="white-space:pre-wrap; line-height:1.6; color:#374151;">尚未產生規劃方案。</div>
-      <div id="questionArea"></div>
-      <div id="changesArea"></div>
-      <div id="suggestionsArea"></div>
-      <div id="limitationsArea"></div>
+    <section class="card plan-card" id="planCard" aria-labelledby="planTitle" tabindex="0">
+      <h3 id="planTitle">方案確認與雲端建表</h3>
+      <div id="planArea" style="white-space:pre-wrap; line-height:1.6; color:var(--text);">尚未產生規劃方案。</div>
       <section id="invitationBox" hidden>
         <h4>建表前核對邀請信</h4>
         <pre id="invitationArea" style="white-space:pre-wrap; overflow-wrap:anywhere;"></pre>
@@ -135,40 +336,280 @@
       </div>
 
       <div id="statusBox" style="margin-top:14px;"></div>
+    </section>
+  </main>
+
+<dialog id="renameDialog" aria-labelledby="renameTitle">
+  <form onsubmit="saveTaskName(event)">
+    <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+    <h2 id="renameTitle">重新命名任務</h2>
+    <label for="taskNameInput">任務名稱</label>
+    <input type="text" id="taskNameInput" maxlength="120" required autofocus>
+    <p id="renameError" role="status" hidden></p>
+    <div class="feedback-actions">
+      <button type="submit" class="btn" id="saveTaskNameButton">儲存</button>
+      <button type="button" class="btn btn-outline" onclick="byId('renameDialog').close()">取消</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="feedbackDialog" aria-labelledby="feedbackTitle" aria-describedby="feedbackDescription" oncancel="cancelFeedbackReminder(event)">
+  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+  <h2 id="feedbackTitle">建表完成，邀請你分享使用經驗</h2>
+  <p id="feedbackDescription">你的回饋將作為改善系統及撰寫報告的參考。你可以匿名填寫，表單會在新分頁開啟。</p>
+  <p id="feedbackRequired">首次完成建表，請先點「填寫使用回饋」。</p>
+  <div class="feedback-actions">
+    <a href="{{ feedback_url }}" class="btn" target="_blank" rel="noopener noreferrer" onclick="openFeedbackForm()">填寫使用回饋</a>
+    <button type="button" id="feedbackClose" class="btn btn-outline" onclick="dismissFeedbackReminder()">關閉</button>
   </div>
+  <label id="feedbackOptOut"><input type="checkbox" id="feedbackDisable" onchange="if (this.checked) dismissFeedbackReminder(false)" /> 不再顯示回饋提醒</label>
+  <p id="feedbackError" role="status" hidden></p>
+</dialog>
+
+<dialog id="messageDialog" aria-labelledby="messageTitle" aria-describedby="messageText">
+  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+  <h2 id="messageTitle">織格</h2>
+  <p id="messageText"></p>
+  <div class="feedback-actions">
+    <button type="button" class="btn" id="messageConfirm" onclick="byId('messageDialog').close('confirm')">確定</button>
+    <button type="button" class="btn btn-outline" id="messageCancel" onclick="byId('messageDialog').close('cancel')">取消</button>
+  </div>
+</dialog>
 
 <script>
 let currentRunId = null;
 let pollTimer = null;
 let currentTask = null;
 let busy = false;
+let newTaskMode = 'sync';
+let taskRows = [];
+let sidebarDrag = null;
+let renameRunId = null;
+let feedbackPrompt = null;
+let savingFeedback = false;
 const byId = id => document.getElementById(id);
 
-async function refreshTaskList() {
-  const res = await fetch('/api/tasks');
-  const data = await res.json();
-  const sel = document.getElementById('historySelect');
-  sel.innerHTML = '<option value="">-- 建立新任務，或選擇歷史任務 --</option>';
-  (data.tasks || []).forEach(t => {
-    const opt = document.createElement('option');
-    opt.value = t.runId;
-    opt.textContent = `[${t.modeLabel}] ${t.title} ${t.completed ? '✅' : ''}`;
-    if (t.runId === currentRunId) opt.selected = true;
-    sel.appendChild(opt);
+function showMessage(message, options = {}) {
+  const dialog = byId('messageDialog');
+  if (dialog.open) return Promise.resolve(false);
+  byId('messageText').textContent = message;
+  byId('messageCancel').hidden = !options.confirm;
+  dialog.returnValue = '';
+  return new Promise(resolve => {
+    dialog.addEventListener('close', () => resolve(dialog.returnValue === 'confirm'), {once: true});
+    dialog.showModal();
+    byId('messageConfirm').focus();
   });
+}
+
+function resizePrompt(input) {
+  if (!input.value) {
+    input.style.height = '';
+    return;
+  }
+  const log = byId('chatLog');
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight <= 2;
+  const scrollTop = input.scrollTop;
+  input.style.minHeight = '0';
+  input.style.height = '0';
+  const style = getComputedStyle(input);
+  const extraLine = parseFloat(style.lineHeight);
+  const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+  const conversation = input.parentElement;
+  const gap = parseFloat(getComputedStyle(conversation).rowGap) || 0;
+  const maxHeight = (conversation.clientHeight - gap) / 3;
+  const desiredHeight = input.scrollHeight + extraLine + borders;
+  input.style.height = `${Math.min(Math.ceil(desiredHeight), Math.floor(maxHeight))}px`;
+  input.style.minHeight = '';
+  input.scrollTop = input.selectionEnd === input.value.length ? input.scrollHeight : scrollTop;
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+function clearSentPrompt(input, text) {
+  if (input.value.trim() !== text) return;
+  input.value = '';
+  resizePrompt(input);
+}
+
+async function refreshTaskList() {
+  const data = await requestTask('/api/tasks');
+  const list = byId('taskList');
+  list.textContent = data.tasks?.length ? '' : '尚無任務';
+  taskRows = (data.tasks || []).map(task => {
+    const row = document.createElement('div');
+    const open = document.createElement('button');
+    const rename = document.createElement('button');
+    const remove = document.createElement('button');
+    open.type = rename.type = remove.type = 'button';
+    open.className = 'task-name';
+    rename.className = 'task-rename';
+    open.onclick = () => loadTask(task.runId);
+    rename.textContent = '✎';
+    rename.title = '重新命名';
+    rename.onclick = () => openRenameDialog(task);
+    remove.className = 'task-delete';
+    remove.textContent = '🗑';
+    remove.title = '刪除任務';
+    remove.onclick = () => deleteTask(task);
+    row.appendChild(open);
+    row.appendChild(rename);
+    row.appendChild(remove);
+    list.appendChild(row);
+    return {task, row, open, rename, remove};
+  });
+  updateTaskList();
+}
+
+function updateTaskList() {
+  for (const {task, row, open, rename, remove} of taskRows) {
+    const selected = task.runId === currentRunId;
+    row.className = selected ? 'task-row is-current' : 'task-row';
+    open.textContent = open.title = task.title;
+    open.setAttribute('aria-current', String(selected));
+    rename.setAttribute('aria-label', '重新命名 ' + task.title);
+    remove.setAttribute('aria-label', '刪除 ' + task.title);
+    open.disabled = rename.disabled = remove.disabled = busy;
+  }
+}
+
+async function deleteTask(task) {
+  if (busy) return;
+  if (!await showMessage('確定要刪除「' + task.title + '」嗎？\n網站伺服器上的對話和任務資料將永久刪除。已建立的 Google 試算表與 Apps Script 專案會保留。', {confirm: true})) return;
+  setLoading(true, '正在刪除任務…');
+  try {
+    const response = await fetch(`/api/tasks/${encodeURIComponent(task.runId)}`, {method: 'DELETE'});
+    const result = await response.json();
+    if (!response.ok || result.error) throw new Error(result.error || '刪除任務失敗');
+    if (currentRunId === task.runId) {
+      stopPolling();
+      renderState(null);
+    }
+    await refreshTaskList();
+  } catch (error) {
+    await showMessage(error.message);
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function newTask() {
+  if (busy) return;
+  const input = byId('promptInput');
+  if (input.value.trim() && !await showMessage('要清除尚未送出的文字並開始新任務嗎？', {confirm: true})) return;
+  input.value = '';
+  resizePrompt(input);
+  newTaskMode = 'sync';
+  loadTask(null);
+  input.focus();
+}
+
+function renderMode() {
+  const mode = currentTask?.mode || newTaskMode;
+  byId('modeQuick').checked = mode === 'quick';
+  byId('modeSync').checked = mode === 'sync' || mode === 'submit';
+  byId('modeText').textContent = mode === 'quick' ? '單表建置' : '分表填寫與回收';
+}
+
+function selectMode(mode) {
+  if (currentTask || busy) return;
+  newTaskMode = mode;
+  renderMode();
+}
+
+function sendPrompt() {
+  return currentRunId ? replyTask() : startTask();
+}
+
+function toggleTaskSidebar() {
+  const collapsed = byId('workspace').classList.toggle('tasks-collapsed');
+  const button = byId('taskToggle');
+  button.setAttribute('aria-expanded', String(!collapsed));
+  button.setAttribute('aria-label', collapsed ? '展開側欄' : '收起側欄');
+  byId('taskToggleVerb').textContent = collapsed ? '展開' : '收起';
+  layoutWorkspace();
+}
+
+function startSidebarDrag(event) {
+  if (event.button !== 0) return;
+  sidebarDrag = {
+    pointerId: event.pointerId,
+    offset: event.clientX - byId('taskSidebar').getBoundingClientRect().right,
+  };
+  event.currentTarget.setPointerCapture(event.pointerId);
+}
+
+function resizeSidebar(event) {
+  if (event.pointerId !== sidebarDrag?.pointerId) return;
+  const workspace = byId('workspace');
+  const sidebarEnd = event.clientX - sidebarDrag.offset - workspace.getBoundingClientRect().left;
+  const width = sidebarEnd / 1.25;
+  if (width < 130) {
+    finishSidebarDrag(event);
+    toggleTaskSidebar();
+  } else {
+    const allowedWidth = Math.min(340, Math.max(168, width));
+    workspace.style.setProperty('--task-width', `${allowedWidth}px`);
+    layoutWorkspace();
+  }
+}
+
+function finishSidebarDrag(event) {
+  if (event.pointerId !== sidebarDrag?.pointerId) return;
+  sidebarDrag = null;
+  if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+    event.currentTarget.releasePointerCapture(event.pointerId);
+  }
+}
+
+function openRenameDialog(task) {
+  if (busy) return;
+  renameRunId = task.runId;
+  const input = byId('taskNameInput');
+  input.value = task.title;
+  byId('renameError').hidden = true;
+  byId('renameDialog').showModal();
+  input.select();
+}
+
+async function saveTaskName(event) {
+  event.preventDefault();
+  const submit = byId('saveTaskNameButton');
+  if (submit.disabled) return;
+  const runId = renameRunId;
+  const errorMessage = byId('renameError');
+  submit.disabled = true;
+  errorMessage.hidden = true;
+  try {
+    const {title} = await requestTask(`/api/tasks/${encodeURIComponent(runId)}/rename`, {title: byId('taskNameInput').value});
+    if (currentTask?.runId === runId) {
+      currentTask.title = title;
+      byId('taskHeading').textContent = title;
+    }
+    const entry = taskRows.find(({task}) => task.runId === runId);
+    if (entry) entry.task.title = title;
+    updateTaskList();
+    byId('renameDialog').close();
+  } catch (error) {
+    errorMessage.textContent = error.message;
+    errorMessage.hidden = false;
+  } finally {
+    submit.disabled = false;
+  }
 }
 
 async function loadTask(runId) {
   if (busy) return;
   stopPolling();
   if (!runId) { renderState(null); return; }
+  setLoading(true, '正在開啟任務…');
   try {
-    const data = await requestTask(`/api/tasks/${runId}`);
+    const data = await requestTask(`/api/tasks/${encodeURIComponent(runId)}`);
     renderState(data);
     if (['running', 'awaiting_auth'].includes(data.progress?.status)) startPolling();
   } catch (error) {
-    alert(error.message);
+    await showMessage(error.message);
+  } finally {
+    setLoading(false);
   }
 }
 
@@ -186,16 +627,16 @@ async function startTask() {
   if (busy) return;
   const input = byId('promptInput');
   const text = input.value.trim();
-  if (!text) return alert('請先輸入需求');
+  if (!text) return showMessage('請先輸入需求');
   setLoading(true, 'AI 正在規劃方案…');
   try {
-    const data = await requestTask('/api/tasks', {mode: byId('modeSelect').value, request: text});
+    const data = await requestTask('/api/tasks', {mode: newTaskMode, request: text});
     stopPolling();
-    if (input.value.trim() === text) input.value = '';
+    clearSentPrompt(input, text);
     renderState(data);
     await refreshTaskList();
   } catch (error) {
-    alert(error.message);
+    await showMessage(error.message);
   } finally {
     setLoading(false);
   }
@@ -208,7 +649,7 @@ async function sendReply(message, waitingText) {
     renderState(await requestTask(`/api/tasks/${currentRunId}/reply`, {message}));
     return true;
   } catch (error) {
-    alert(error.message);
+    await showMessage(error.message);
     return false;
   } finally {
     setLoading(false);
@@ -218,10 +659,10 @@ async function sendReply(message, waitingText) {
 async function replyTask() {
   const input = byId('promptInput');
   const text = input.value.trim();
-  if (!text) return alert('請先輸入回覆或問題。');
+  if (!text) return showMessage('請先輸入回覆或問題。');
   const completed = currentTask?.canCreateRevision === true;
   if (await sendReply(text, completed ? 'AI 正在回答問題…' : 'AI 正在更新方案…')) {
-    if (input.value.trim() === text) input.value = '';
+    clearSentPrompt(input, text);
     const lastReply = currentTask?.postBuildChat?.at(-1);
     if (currentTask?.canCreateRevision && lastReply?.revisionRequested === true) await reviseTask(text);
   }
@@ -233,18 +674,18 @@ async function reviseTask(message = '') {
   const text = (message || input.value).trim();
   if (!text) {
     input.focus();
-    return alert('請先在輸入框描述想修改的內容，再按「重新修改」。');
+    return showMessage('請先在輸入框描述想修改的內容，再按「重新修改」。');
   }
-  if (!confirm('要沿用原需求和對話，規劃新版嗎？\n確認新版方案後才會另建表格，原表會保留，已填資料不會自動搬移。')) return;
+  if (!await showMessage('要沿用原需求和對話，規劃新版嗎？\n確認新版方案後才會另建表格，原表會保留，已填資料不會自動搬移。', {confirm: true})) return;
   setLoading(true, 'AI 正在規劃新版…');
   try {
     const data = await requestTask(`/api/tasks/${currentRunId}/revise`, {message: text});
     stopPolling();
-    if (input.value.trim() === text) input.value = '';
+    clearSentPrompt(input, text);
     renderState(data);
     await refreshTaskList();
   } catch (error) {
-    alert(error.message);
+    await showMessage(error.message);
   } finally {
     setLoading(false);
   }
@@ -264,7 +705,7 @@ function closeMailEdit() {
 async function submitMailEdit() {
   const input = byId('mailEditInput');
   const text = input.value.trim();
-  if (!text) return alert('請描述想修改的信件內容。');
+  if (!text) return showMessage('請描述想修改的信件內容。');
   if (await sendReply('請修改邀請信：' + text, 'AI 正在更新邀請信…')) {
     if (input.value.trim() === text) input.value = '';
     closeMailEdit();
@@ -278,20 +719,20 @@ async function confirmMail() {
 async function prepareTask() {
   if (byId('btnPrepare').disabled) return;
   const unsupported = currentTask.draft.unsupported || [];
-  if (unsupported.length && !confirm('是否接受以下限制？\n\n' + unsupported.join('\n'))) return;
+  if (unsupported.length && !await showMessage('是否接受以下限制？\n\n' + unsupported.join('\n'), {confirm: true})) return;
   await requestBuild({acceptedUnsupported: true}, '正在產生建表設定…');
 }
 
 async function deployTask() {
   if (byId('btnDeploy').disabled) return;
   const title = byId('fileTitleInput').value.trim();
-  if (!title) return alert('請輸入試算表檔名。');
+  if (!title) return showMessage('請輸入試算表檔名。');
   await requestBuild({fileTitle: title, reviewed: true, reviewId: currentTask.reviewId}, '正在啟動部署…');
 }
 
 async function retryDeployment() {
   const task = currentTask;
-  if (busy || task?.progress?.status !== 'error' || task.progress.recovery !== 'apps_script_access'
+  if (busy || task?.progress?.status !== 'error' || !['apps_script_access', 'deployment'].includes(task.progress.recovery)
       || !task.reviewId || !task.defaultTitle) return;
   await requestBuild({
     fileTitle: task.defaultTitle, reviewed: true, reviewId: task.reviewId,
@@ -306,7 +747,7 @@ async function requestBuild(body, message) {
     currentTask.progress = {status: 'running', message};
     startPolling();
   } catch (error) {
-    alert(error.message);
+    await showMessage(error.message);
   } finally {
     setLoading(false);
   }
@@ -349,10 +790,17 @@ function escapeHtml(value) {
   return element.innerHTML;
 }
 
-function fillPlanNotes(id, label, items) {
-  const area = byId(id);
-  area.textContent = items.length ? label + '\n• ' + items.join('\n• ') : '';
-  area.className = items.length ? 'alert' : '';
+function chatNote(label, items) {
+  if (!items.length) return '';
+  return `<div class="alert"><strong>${escapeHtml(label)}</strong>\n• ${items.map(escapeHtml).join('\n• ')}</div>`;
+}
+
+function userMessage(text) {
+  return `<div class="msg-user"><div class="msg-user-content">${escapeHtml(text)}</div></div>`;
+}
+
+function assistantMessage(text) {
+  return `<div class="msg-assistant"><img src="/brand/logo.png" alt="織格"><div>${escapeHtml(text)}</div></div>`;
 }
 
 function renderState(data) {
@@ -371,15 +819,25 @@ function renderState(data) {
     byId('fileTitleInput').value = data?.defaultTitle || '';
   }
   byId('fileTitleInput').readOnly = data?.canRevise === false;
-  if (data) byId('modeSelect').value = data.mode === 'submit' ? 'sync' : data.mode;
+  byId('taskHeading').textContent = data?.title || (data ? '建表任務' : '新任務');
+  renderMode();
   const log = byId('chatLog');
-  log.innerHTML = (data?.userTurns || []).map(text => `<div class="msg-user">你：${escapeHtml(text)}</div>`).join('');
-  if (draft?.answer) log.innerHTML += `<div>AI 回覆：${escapeHtml(draft.answer)}</div>`;
-  (data?.postBuildChat || []).forEach(turn => {
-    log.innerHTML += `<div class="msg-user">你：${escapeHtml(turn.user)}</div><div>AI 回覆：${escapeHtml(turn.answer)}</div>`;
-  });
-  log.scrollTop = log.scrollHeight;
-  if (!data) log.textContent = '請在下方輸入想建立的試算表需求…';
+  const messages = (data?.userTurns || []).map(userMessage);
+  if (draft?.answer) messages.push(assistantMessage(draft.answer));
+  messages.push(
+    chatNote('想請你確認的問題', draft?.questions || []),
+    chatNote('方案更新', draft?.changes?.trim() ? [draft.changes] : []),
+    chatNote('可選改善（預設不套用）', draft?.suggestions || []),
+    chatNote('目前無法支援', draft?.unsupported || []),
+  );
+  for (const turn of data?.postBuildChat || []) {
+    messages.push(userMessage(turn.user), assistantMessage(turn.answer));
+  }
+  const chat = data ? messages.join('') : '請在下方輸入想建立的試算表需求…';
+  if (differentTask || log.innerHTML !== chat) {
+    log.innerHTML = chat;
+    log.scrollTop = log.scrollHeight;
+  }
   byId('planArea').textContent = draft?.plan || '尚未產生規劃方案。';
   if (data?.requestedMode === 'sync' && data.mode === 'quick') {
     byId('planArea').textContent = '依目前需求採用「單表建置」。核對方案後，可直接在這個任務建表。\n\n' + byId('planArea').textContent;
@@ -398,10 +856,6 @@ function renderState(data) {
     if (window) byId('planArea').textContent += '\n' + label + '：' +
       (window.start || '不限開始') + ' 至 ' + (window.end || '不限截止');
   }
-  fillPlanNotes('questionArea', '想請你確認的問題', draft?.questions || []);
-  fillPlanNotes('changesArea', '方案更新', draft?.changes?.trim() ? [draft.changes] : []);
-  fillPlanNotes('suggestionsArea', '可選改善（預設不套用）', draft?.suggestions || []);
-  fillPlanNotes('limitationsArea', '目前無法支援', draft?.unsupported || []);
   byId('invitationBox').hidden = !invitationReview;
   byId('invitationArea').textContent = invitationReview;
   byId('invitationStatus').textContent = data?.invitationConfirmed ? '目前版本已確認。' : '請確認目前版本，修改後需重新確認。';
@@ -411,6 +865,7 @@ function renderState(data) {
   byId('reviewHint').hidden = data?.canRevise === false;
   updateActions();
   renderProgress(data || {});
+  showFeedbackReminder(data);
 }
 
 function updateActions() {
@@ -422,9 +877,10 @@ function updateActions() {
   const ready = Boolean(data?.draft && !data.draft.questions?.length
     && (data.mode === 'quick' || (hasInvitation && data.invitationConfirmed)));
   const hasReview = Boolean(data?.reviewId && data.reviewText);
-  byId('historySelect').disabled = busy;
-  byId('btnStart').disabled = busy;
-  byId('btnReply').disabled = busy || !(editable || (data?.canReply === true && data?.canCreateRevision === true));
+  byId('newTaskButton').disabled = busy;
+  byId('modeChoices').disabled = busy || Boolean(data);
+  updateTaskList();
+  byId('btnReply').disabled = busy || Boolean(data && !(editable || (data.canReply === true && data.canCreateRevision === true)));
   byId('btnRevise').hidden = !data?.canCreateRevision;
   byId('btnRevise').disabled = busy;
   byId('postBuildHint').hidden = !data?.canCreateRevision;
@@ -441,9 +897,17 @@ function updateActions() {
 function renderProgress(data) {
   const box = document.getElementById('statusBox');
   if (data.completion) {
+    const guideUrl = data.completion.guideUrl;
+    let guide = '<p>使用說明已放在 Google 雲端硬碟。</p>';
+    try {
+      const url = new URL(guideUrl);
+      if (url.protocol === 'https:' && url.host === 'drive.google.com') {
+        guide = `<p><a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer">開啟使用說明</a></p>`;
+      }
+    } catch (_) { /* 舊任務可能沒有記錄使用說明連結。 */ }
     box.innerHTML = `<div class="alert alert-ok"><strong>🎉 建表完成！</strong><br><br>
       <a href="${data.completion.masterUrl}" target="_blank" class="btn btn-success">開啟 Google 試算表總表</a>
-      <pre style="white-space:pre-wrap; margin-top:12px;">${escapeHtml(data.completion.guideText || '')}</pre></div>`;
+      ${guide}</div>`;
     return;
   }
   const p = data.progress || {};
@@ -471,7 +935,9 @@ function renderProgress(data) {
       <button type="button" class="btn" onclick="retryDeployment()">重試建表</button>
     </div>`;
   } else if (p.status === 'error') {
-    box.innerHTML = `<div class="alert alert-warn">❌ ${escapeHtml(p.message)}</div>`;
+    const retry = p.recovery === 'deployment'
+      ? '<br><button type="button" class="btn" onclick="retryDeployment()">重試部署</button>' : '';
+    box.innerHTML = `<div class="alert alert-warn">❌ ${escapeHtml(p.message)}${retry}</div>`;
   } else {
     box.innerHTML = '';
   }
@@ -484,8 +950,109 @@ function setLoading(isLoading, msg = '') {
   else renderProgress(currentTask || {});
 }
 
-refreshTaskList();
+function showFeedbackReminder(data) {
+  const dialog = byId('feedbackDialog');
+  if (!data?.completion || !data.feedbackReminder || dialog.open) return;
+  const {required} = data.feedbackReminder;
+  feedbackPrompt = {runId: data.runId, required, opened: false};
+  byId('feedbackRequired').hidden = !required;
+  byId('feedbackClose').hidden = required;
+  byId('feedbackOptOut').hidden = required;
+  byId('feedbackDisable').checked = false;
+  byId('feedbackDisable').disabled = false;
+  byId('feedbackError').hidden = true;
+  dialog.showModal();
+}
+
+function openFeedbackForm() {
+  if (!feedbackPrompt) return;
+  feedbackPrompt.opened = true;
+  byId('feedbackClose').hidden = false;
+  return dismissFeedbackReminder();
+}
+
+function cancelFeedbackReminder(event) {
+  event.preventDefault();
+  dismissFeedbackReminder();
+}
+
+async function dismissFeedbackReminder(closeDialog = true) {
+  const prompt = feedbackPrompt;
+  if (!prompt || savingFeedback || (prompt.required && !prompt.opened)) return;
+  const disable = !prompt.required && byId('feedbackDisable').checked;
+  const close = byId('feedbackClose');
+  const optOut = byId('feedbackDisable');
+  const errorMessage = byId('feedbackError');
+  savingFeedback = close.disabled = true;
+  optOut.disabled = true;
+  errorMessage.hidden = true;
+  try {
+    if (!prompt.saved) {
+      await requestTask(`/api/tasks/${prompt.runId}/feedback-reminder`, {opened: prompt.opened, disable});
+      prompt.saved = true;
+    }
+    if (currentTask?.runId === prompt.runId) currentTask.feedbackReminder = null;
+    if (closeDialog) {
+      feedbackPrompt = null;
+      byId('feedbackDialog').close();
+    }
+  } catch (error) {
+    optOut.disabled = false;
+    errorMessage.textContent = '無法儲存提醒設定，請再按一次「關閉」。';
+    errorMessage.hidden = false;
+  } finally {
+    savingFeedback = close.disabled = false;
+  }
+}
+
+function layoutWorkspace() {
+  resizePrompt(byId('promptInput'));
+}
+
+window.addEventListener('resize', layoutWorkspace);
+layoutWorkspace();
+refreshTaskList().catch(error => { byId('taskList').textContent = error.message; });
 </script>
 {% endif %}
+<script>
+document.addEventListener('click', event => {
+  const control = event.target.closest('button, .btn, .task-name, .task-rename');
+  if (!control || control.disabled || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const bounds = control.getBoundingClientRect();
+  const layer = document.createElement('div');
+  layer.className = 'click-sparkles';
+  layer.setAttribute('aria-hidden', 'true');
+  const colors = ['#a25932', '#876d27', '#835e50', '#ad6334', '#7c702e', '#926044'];
+  for (let index = 0; index < 15; index++) {
+    const angle = (index + Math.random() * 0.7) * (Math.PI * 2 / 15);
+    const directionX = Math.cos(angle);
+    const directionY = Math.sin(angle);
+    const start = Math.min(
+      bounds.width / 2 / Math.max(Math.abs(directionX), 0.001),
+      bounds.height / 2 / Math.max(Math.abs(directionY), 0.001)
+    ) + 8;
+    const travel = 20 + Math.random() * 28;
+    const particle = document.createElement('span');
+    particle.className = 'click-sparkle';
+    particle.style.left = `${bounds.left + bounds.width / 2 + directionX * start}px`;
+    particle.style.top = `${bounds.top + bounds.height / 2 + directionY * start}px`;
+    particle.style.setProperty('--size', `${2 + Math.random() * 2}px`);
+    particle.style.setProperty('--color', colors[index % colors.length]);
+    particle.style.setProperty('--dx', `${directionX * travel}px`);
+    particle.style.setProperty('--dy', `${directionY * travel}px`);
+    particle.style.setProperty('--rotation', `${Math.random() * 200 - 100}deg`);
+    layer.appendChild(particle);
+  }
+  const dialog = control.closest('dialog');
+  (dialog?.open ? dialog : document.body).appendChild(layer);
+  setTimeout(() => layer.remove(), 900);
+  if (control.matches('a[href="/login"], a[href="/logout"]') &&
+      !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey &&
+      event.button === 0 && (!control.target || control.target === '_self')) {
+    event.preventDefault();
+    setTimeout(() => { window.location.href = control.href; }, 450);
+  }
+}, true);
+</script>
 </body>
 </html>

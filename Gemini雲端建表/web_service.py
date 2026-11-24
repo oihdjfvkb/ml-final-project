@@ -45,13 +45,55 @@ def _api_key() -> str:
     return read_key(args) 
 
 
-def get_task_dir(user_id: str, run_id: str) -> Path:
+def get_task_dir(user_id: str, run_id: str, *, include_deleted=False) -> Path:
     if not user_id.isalnum() or not run_id.isalnum():
         raise ValueError("無效的任務識別碼")
     path = (OUTPUTS / user_id / run_id).resolve()
     if path.parent != (OUTPUTS / user_id).resolve():
         raise ValueError("非法路徑存取")
+    if not include_deleted and (path / "web-deleted.json").exists():
+        raise FileNotFoundError("找不到任務")
     return path
+
+
+def task_title(state):
+    return (state.get("taskTitle") or state.get("fileTitle")
+            or (state.get("config") or {}).get("title") or state["userTurns"][0].splitlines()[0])
+
+
+def rename_task(user_id, run_id, title):
+    title = title.strip() if isinstance(title, str) else ""
+    if not title or len(title) > 120 or any(ord(char) < 32 for char in title):
+        raise ValueError("請輸入 1 至 120 字的任務名稱")
+    directory = get_task_dir(user_id, run_id)
+    session_file = directory / "session.json"
+    if not session_file.is_file():
+        raise FileNotFoundError("找不到任務")
+    with session_lock(directory):
+        state = parse_json(session_file.read_text(encoding="utf-8"))
+        state["taskTitle"] = title
+        write_state(session_file, state)
+    return title
+
+
+def delete_task(user_id, run_id):
+    directory = get_task_dir(user_id, run_id, include_deleted=True)
+    with session_lock(directory.parent, blocking=True):
+        marker = directory / "web-deleted.json"
+        if not directory.is_dir() or (not marker.exists() and not (directory / "session.json").is_file()):
+            raise FileNotFoundError("找不到任務")
+        if not marker.exists():
+            with session_lock(directory):
+                progress_file = directory / "web-progress.json"
+                progress = parse_json(progress_file.read_text(encoding="utf-8")) if progress_file.is_file() else {}
+                if progress.get("status") in ("running", "awaiting_auth"):
+                    raise ValueError("任務正在建表或等待授權，請先完成目前流程")
+                preferences = feedback_preferences(directory)
+                preferences["completedCount"] = completed_task_count(directory.parent, preferences)
+                preferences["dismissedRuns"] = [item for item in preferences.get("dismissedRuns", []) if item != run_id]
+                write_state(directory.parent / "feedback-preferences.json", preferences)
+                write_state(marker, {"deleted": True})
+        shutil.rmtree(directory)
 
 
 def list_user_tasks(user_id: str) -> list[dict]:
@@ -61,15 +103,14 @@ def list_user_tasks(user_id: str) -> list[dict]:
     tasks = []
     for folder in sorted(user_dir.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
         session_file = folder / "session.json"
-        if folder.is_dir() and session_file.is_file():
+        if folder.is_dir() and session_file.is_file() and not (folder / "web-deleted.json").exists():
             try:
                 state = parse_json(session_file.read_text(encoding="utf-8"))
-                title = state.get("fileTitle") or (state.get("config") or {}).get("title") or state["userTurns"][0][:20]
                 tasks.append({
                     "runId": state["runId"],
                     "mode": state["mode"],
                     "modeLabel": MODE_DETAILS.get(state["mode"], ("未知",))[0],
-                    "title": title,
+                    "title": task_title(state),
                     "completed": (folder / "web-completion.json").is_file(),
                 })
             except Exception:
@@ -177,6 +218,9 @@ def format_task_response(directory: Path, state: dict) -> dict:
             and progress.get("message") == google_error_message(GoogleAPIError("POST", "/projects", 403))):
         # Older tasks saved the friendly message without the HTTP status.
         progress.setdefault("recovery", "apps_script_access")
+    if (progress.get("status") == "error" and state.get("fileTitle") and state.get("artifact")
+            and (state.get("cloud") or state.get("provisionedProject"))):
+        progress.setdefault("recovery", "deployment")
     receipt_file = directory / "web-completion.json"
     completion = parse_json(receipt_file.read_text(encoding="utf-8")) if receipt_file.is_file() else None
     stamp = datetime.now(timezone(timedelta(hours=8))).strftime("%Y-%m-%d %H%M%S")
@@ -187,6 +231,7 @@ def format_task_response(directory: Path, state: dict) -> dict:
 
     return {
         "runId": state["runId"],
+        "title": task_title(state),
         "mode": state["mode"],
         "requestedMode": state.get("requestedMode", state["mode"]),
         "userTurns": state["userTurns"],
@@ -196,6 +241,7 @@ def format_task_response(directory: Path, state: dict) -> dict:
         "defaultTitle": state.get("fileTitle") or default_title,
         "progress": progress,
         "completion": completion,
+        "feedbackReminder": feedback_reminder(directory, completion),
         "reviewText": deployment_review(state["config"]) if state.get("config") else None,
         "reviewId": state.get("artifact"),
         "canRevise": can_edit,
@@ -203,6 +249,51 @@ def format_task_response(directory: Path, state: dict) -> dict:
         "canCreateRevision": completed,
         "postBuildChat": read_post_build_chat(directory) if completed else [],
     }
+
+
+def feedback_preferences(directory):
+    path = directory.parent / "feedback-preferences.json"
+    return parse_json(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def completed_task_count(user_directory, preferences):
+    receipts = list(user_directory.glob("*/web-completion.json"))
+    highest = 0
+    for path in receipts:
+        receipt = parse_json(path.read_text(encoding="utf-8"))
+        ordinal = receipt.get("feedbackOrdinal")
+        if type(ordinal) is int and ordinal > highest:
+            highest = ordinal
+    return max(preferences.get("completedCount", 0), len(receipts), highest)
+
+
+def feedback_reminder(directory, completion):
+    ordinal = (completion or {}).get("feedbackOrdinal")
+    if type(ordinal) is not int or ordinal <= 0 or (ordinal not in (1, 3) and ordinal % 5 != 0):
+        return None
+    preferences = feedback_preferences(directory)
+    if preferences.get("disabled") or directory.name in preferences.get("dismissedRuns", []):
+        return None
+    return {"required": ordinal == 1}
+
+
+def dismiss_feedback_reminder(user_id, run_id, opened, disable):
+    directory = get_task_dir(user_id, run_id)
+    receipt = directory / "web-completion.json"
+    if not receipt.is_file():
+        raise ValueError("此任務尚未完成建表")
+    with session_lock(directory.parent, blocking=True):
+        completion = parse_json(receipt.read_text(encoding="utf-8"))
+        reminder = feedback_reminder(directory, completion)
+        if reminder is None:
+            return
+        if reminder["required"] and (not opened or disable):
+            raise ValueError("請先開啟回饋表單")
+        preferences = feedback_preferences(directory)
+        preferences.setdefault("dismissedRuns", []).append(run_id)
+        if disable:
+            preferences["disabled"] = True
+        write_state(directory.parent / "feedback-preferences.json", preferences)
 
 
 def _set_progress(directory: Path, status: str, message: str, **extra):
@@ -325,7 +416,8 @@ def start_async_build(user_id, run_id, file_title, callback_url_template, *,
                 _set_progress(directory, "error", "Google 拒絕這次 Apps Script 部署。",
                               recovery="apps_script_access")
             else:
-                _set_progress(directory, "error", google_error_message(err))
+                _set_progress(directory, "error", google_error_message(err),
+                              **({"recovery": "deployment"} if reviewed else {}))
         except Exception as err:
             _set_progress(directory, "error", f"建表失敗：{err}")
 
@@ -367,8 +459,7 @@ def shared_quick_request(user_id, run_id, key, data):
             "runId": run_id, "done": True, "count": 0,
             "masterUrl": f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit",
         }
-        _save_web_completion(directory, config, result)
-        return {"completion": result}
+        return {"completion": _save_web_completion(directory, config, result)}
 
 
 def handle_web_callback(user_id: str, run_id: str, secret: str, result: dict):
@@ -387,6 +478,14 @@ def handle_web_callback(user_id: str, run_id: str, secret: str, result: dict):
         expected = len({row[idx].strip().lower() for row in config["rows"]})
 
     url = result.get("masterUrl", "")
+    guide_url = result.get("guideUrl")
+    if guide_url is not None:
+        if not isinstance(guide_url, str):
+            raise ValueError("使用說明連結格式不符")
+        guide_parts = urlsplit(guide_url)
+        if (guide_parts.scheme != "https" or guide_parts.netloc != "drive.google.com"
+                or not re.fullmatch(r"/file/d/[A-Za-z0-9_-]+/view", guide_parts.path)):
+            raise ValueError("使用說明連結格式不符")
     if (
         result.get("runId") != state["runId"]
         or result.get("done") is not True
@@ -402,8 +501,17 @@ def handle_web_callback(user_id: str, run_id: str, secret: str, result: dict):
 
 
 def _save_web_completion(directory, config, result):
-    if not result.get("guideText"):
-        result["guideText"] = local_usage_guide(config) 
-
-    write_state(directory / "web-completion.json", result)
-    _set_progress(directory, "completed", "試算表已建立完成！", completion=result)
+    receipt = directory / "web-completion.json"
+    with session_lock(directory.parent, blocking=True):
+        if receipt.is_file():
+            result = parse_json(receipt.read_text(encoding="utf-8"))
+        else:
+            if not result.get("guideText"):
+                result["guideText"] = local_usage_guide(config)
+            preferences = feedback_preferences(directory)
+            result["feedbackOrdinal"] = completed_task_count(directory.parent, preferences) + 1
+            write_state(receipt, result)
+            preferences["completedCount"] = result["feedbackOrdinal"]
+            write_state(directory.parent / "feedback-preferences.json", preferences)
+        _set_progress(directory, "completed", "試算表已建立完成！", completion=result)
+    return result
