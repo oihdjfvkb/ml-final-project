@@ -57,7 +57,7 @@ def index():
 
 @app.get("/brand/<asset>")
 def brand_asset(asset):
-    names = {"logo.png": "織格_logo", "logo-name.png": "織格_logo_name"}
+    names = {"logo.png": "織格_logo.png", "logo-name.png": "織格_logo_name.png"}
     if asset not in names:
         abort(404)
     return send_from_directory(Path(app.root_path) / "logo_design", names[asset], mimetype="image/png")
