@@ -5,7 +5,14 @@ from urllib.parse import urljoin
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from web_auth import complete_google_login, configured_local_callback, get_google_login_url
+from web_auth import (
+    GoogleAccountMismatch,
+    WebsiteAccessDenied,
+    complete_google_login,
+    configured_local_callback,
+    get_google_login_url,
+    is_allowed_email,
+)
 from web_service import (
     create_task,
     delete_task,
@@ -36,12 +43,16 @@ def require_https():
 
 
 def current_user():
-    return session.get("user")
+    user = session.get("user")
+    if user and not is_allowed_email(user.get("email")):
+        session.pop("user", None)
+        return None
+    return user
 
 
 @app.route("/")
 def index():
-    return render_template("index.html", user=current_user())
+    return render_template("index.html", user=current_user(), verified_user=session.get("verified_user"))
 
 
 @app.get("/brand/<asset>")
@@ -59,10 +70,25 @@ def login():
     if configured_uri != redirect_uri:
         # Start on the configured host so the callback receives the same session cookie.
         return redirect(urljoin(configured_uri, url_for("login")))
-    auth_url, state, code_verifier = get_google_login_url(redirect_uri)
+    session.clear()
+    return start_google_flow(redirect_uri)
+
+
+def start_google_flow(redirect_uri, *, verified_user=None):
+    auth_url, state, code_verifier = get_google_login_url(redirect_uri, verified_user=verified_user)
     session["oauth_state"] = state
     session["code_verifier"] = code_verifier
+    session["oauth_build_authorization"] = verified_user is not None
     return redirect(auth_url)
+
+
+@app.post("/login/authorize")
+def authorize_build():
+    verified_user = session.get("verified_user")
+    if not verified_user or not is_allowed_email(verified_user["email"]):
+        session.pop("verified_user", None)
+        return redirect(url_for("index"), code=303)
+    return start_google_flow(url_for("auth_callback", _external=True), verified_user=verified_user)
 
 
 @app.route("/auth/callback")
@@ -75,11 +101,32 @@ def auth_callback():
         return "OAuth 狀態驗證失敗，請回首頁重新登入。", 400
     session.pop("oauth_state", None)
     code_verifier = session.pop("code_verifier", None)
+    build_authorization = session.pop("oauth_build_authorization", None)
+    verified_user = session.pop("verified_user", None) if build_authorization else None
+    if build_authorization is None or (build_authorization and not verified_user):
+        return "登入流程已失效，請回首頁重新登入。", 400
     if not request.args.get("code") or request.args.get("error"):
         return "Google 沒有完成授權，請回首頁重新登入。", 400
     redirect_uri = url_for("auth_callback", _external=True)
-    user_info = complete_google_login(redirect_uri, request.url, state, code_verifier)
-    session["user"] = user_info
+    try:
+        user_info = complete_google_login(
+            redirect_uri, request.url, state, code_verifier, verified_user=verified_user,
+        )
+    except GoogleAccountMismatch:
+        return render_template(
+            "index.html", user=None,
+            login_error=f"建表授權使用了不同的 Google 帳號。請重新驗證，並更換為 {verified_user['email']} 完成授權。",
+        ), 403
+    except WebsiteAccessDenied:
+        session.pop("user", None)
+        return render_template(
+            "index.html", user=None,
+            login_error="此 Google 帳號尚未開放使用。請更換帳號，或請網站管理者協助。",
+        ), 403
+    if build_authorization:
+        session["user"] = user_info
+    else:
+        session["verified_user"] = user_info
     return redirect(url_for("index"))
 
 

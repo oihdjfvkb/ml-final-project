@@ -39,11 +39,13 @@
    ngrok config add-authtoken "換成自己的 Authtoken"
    ```
 
-`.evn`、`oauth-web.json`、`.local-https/`、ngrok Authtoken 和使用者的 OAuth 憑證都要留在各自的主機環境。
+`.evn`、`oauth-web.json`、`allowed-emails.local.txt`、`.local-https/`、ngrok Authtoken 和使用者的 OAuth 憑證都要留在各自的主機環境。
+
+在網站主機上，於 `app.py` 同一資料夾建立 UTF-8 的 `allowed-emails.local.txt`，每行填一個允許登入的 Google 信箱，包含管理者自己的信箱。可用 `#` 開頭寫註解。名單缺少、無法讀取或為空時，網站會拒絕登入。修改名單後不需重啟，移除的帳號在下一次存取網站功能時就會被登出。這個檔案已由 Git 忽略，換主機時需另外設定。
 
 ### 試用者
 
-1. 準備要登入網站的 Google 帳號，請主機管理者先加入 OAuth 測試名單，再使用對方提供的 HTTPS 網址。
+1. 請主機管理者先把要登入的 Google 帳號加入網站允許名單。Google OAuth 若仍在測試模式，也要把同一帳號加入 Google 的測試使用者名單。開啟管理者提供的 HTTPS 網址，先點「驗證 Google 帳號」。通過後點「繼續授權建表」，並使用畫面顯示的同一個帳號。
 2. 若要**親自建表**，先用同一個 Google 帳號到 [Apps Script 使用者設定](https://script.google.com/home/usersettings)，開啟「Google Apps Script API」。網站目前會用你的帳號建立及部署專案，因此每個建表帳號都要完成這項設定。只在 Google 試算表填寫受邀分表時，使用有分享權限的帳號即可。
 
 ## 網頁版試用
@@ -291,7 +293,7 @@ flowchart TD
 
 #### 從登入到建表完成
 
-1. **登入網站。** 瀏覽器經公開 HTTPS 網址連到 Flask，再前往 Google 登入與授權。`web_auth.py` 以 Google 帳號的識別碼區分使用者，將 OAuth 憑證保存到網站主機的 `tokens/{user_id}.json`。
+1. **登入網站。** 首次 Google 請求只驗證帳號身分與信箱，通過網站允許名單後才可發起建表授權。兩次共用原本的 `/auth/callback`。`web_auth.py` 確認兩次的 Google 帳號一致後，才將建表 OAuth 憑證保存到網站主機的 `tokens/{user_id}.json`。
 2. **討論需求與確認方案。** 瀏覽器呼叫 `app.py` 的任務 API，由 `web_service.py` 管理對話，並重用 `main.py` 的提示詞與檢查邏輯。Gemini 由網站主機呼叫，需求、設定和呼叫紀錄保存於 `outputs/{user_id}/{run_id}/`。分表任務須先確認邀請信。
 3. **驗證與部署。** 使用者確認方案後，Python 與 Node.js 執行設定檢查，通過後組合既有 Apps Script 模組。使用者核對實際設定與檔名後，網站比對 Google OAuth 憑證的帳號識別碼及已驗證信箱與網站登入資料，再以該帳號透過 Apps Script API 建立專案、上傳程式並部署。
 4. **授權專案並初始化。** 網站提示應使用的信箱，使用者用同一帳號完成 Apps Script 專案授權，由 Google 端程式建立總表、分表及使用說明。完成後，建表頁會透過使用者的瀏覽器向網站的 `/api/callback/...` 傳送結果，網站核對任務、驗證碼和結果格式後保存，前端輪詢取得完成狀態。

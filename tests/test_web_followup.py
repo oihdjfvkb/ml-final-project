@@ -23,11 +23,61 @@ from app import app
 
 
 class WebFollowupTests(unittest.TestCase):
+    def test_allowlist_removal_blocks_existing_session(self):
+        client = app.test_client()
+        base = "https://localhost"
+        with client.session_transaction(base_url=base) as session:
+            session["user"] = {"user_id": "accountA", "email": " OWNER@example.invalid "}
+        self.assertEqual(client.get("/api/tasks", base_url=base).status_code, 200)
+        self.allowlist.unlink()
+        self.assertEqual(client.post("/api/tasks", base_url=base, json={}).status_code, 401)
+        with client.session_transaction(base_url=base) as session:
+            self.assertNotIn("user", session)
+
+    def test_google_login_requires_matching_identity_before_saving_credentials(self):
+        client = app.test_client()
+        base = "https://localhost"
+        token_dir = self.outputs / "tokens"
+        for build, user_id, email, verified, status in (
+            (False, "accountA", "other@example.invalid", True, 403),
+            (False, "accountA", "owner@example.invalid", False, 403),
+            (False, "accountA", "OWNER@example.invalid", True, 302),
+            (True, "accountB", "test@example.invalid", True, 403),
+            (True, "accountA", "owner@example.invalid", True, 302),
+        ):
+            with self.subTest(build=build, email=email, verified=verified):
+                with client.session_transaction(base_url=base) as session:
+                    session["oauth_state"] = "test-state"
+                    session["oauth_build_authorization"] = build
+                    if build:
+                        session["verified_user"] = {"user_id": "accountA", "email": "owner@example.invalid"}
+                with patch.object(web_auth, "TOKEN_DIR", token_dir), \
+                        patch.object(web_auth, "_build_flow") as build_flow, \
+                        patch.object(web_auth, "_google_profile", return_value={
+                            "sub": user_id, "email": email, "email_verified": verified,
+                        }):
+                    build_flow.return_value.credentials.to_json.return_value = "{}"
+                    response = client.get("/auth/callback?code=test&state=test-state", base_url=base)
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(token_dir.exists(), build and status == 302)
+                with client.session_transaction(base_url=base) as session:
+                    self.assertEqual("user" in session, build and status == 302)
+                if not build and status == 302:
+                    self.assertEqual(client.get("/api/tasks", base_url=base).status_code, 401)
+                    self.assertIn("繼續授權建表", client.get("/", base_url=base).get_data(as_text=True))
+        with patch("app.get_google_login_url") as google_url:
+            client = app.test_client()
+            self.assertEqual(client.post("/login/authorize", base_url=base).status_code, 303)
+            google_url.assert_not_called()
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.outputs = Path(self.temp.name)
+        self.allowlist = self.outputs / "allowed-emails.local.txt"
+        self.allowlist.write_text("owner@example.invalid\ntest@example.invalid\n", encoding="utf-8")
         self.addCleanup(patch.stopall)
+        patch.object(web_auth, "ALLOWED_EMAILS_FILE", self.allowlist).start()
         patch.object(service, "OUTPUTS", self.outputs).start()
         patch.object(service, "_api_key", return_value="offline-test").start()
         patch.object(socket.socket, "connect", side_effect=AssertionError("Network is forbidden in this test")).start()
@@ -81,9 +131,15 @@ class WebFollowupTests(unittest.TestCase):
     def test_login_prompts_for_account_selection(self):
         flow = Mock()
         flow.authorization_url.return_value = ("https://accounts.google.com/test", "state")
-        with patch.object(web_auth, "_build_flow", return_value=flow):
+        with patch.object(web_auth, "_build_flow", return_value=flow) as build_flow:
             web_auth.get_google_login_url("https://localhost/auth/callback")
-        self.assertEqual(flow.authorization_url.call_args.kwargs["prompt"], "select_account consent")
+            self.assertEqual(build_flow.call_args.kwargs["scopes"], web_auth.IDENTITY_SCOPES)
+            self.assertEqual(flow.authorization_url.call_args.kwargs["prompt"], "select_account")
+            web_auth.get_google_login_url(
+                "https://localhost/auth/callback", verified_user={"user_id": "accountA"},
+            )
+            self.assertEqual(build_flow.call_args.kwargs["scopes"], web_auth.WEB_SCOPES)
+            self.assertEqual(flow.authorization_url.call_args.kwargs["login_hint"], "accountA")
 
     def test_home_shows_build_account_before_starting_task(self):
         client = app.test_client()
@@ -146,7 +202,7 @@ class WebFollowupTests(unittest.TestCase):
         client = app.test_client()
         base_url = "https://localhost"
         with client.session_transaction(base_url=base_url) as session:
-            session["user"] = {"user_id": "accountB"}
+            session["user"] = {"user_id": "accountB", "email": "test@example.invalid"}
         url = "/api/tasks/first/feedback-reminder"
         self.assertEqual(client.post(url, base_url=base_url, json={"opened": False, "disable": False}).status_code, 400)
         self.assertEqual(client.post(url, base_url=base_url, json={"opened": True, "disable": True}).status_code, 400)
@@ -169,10 +225,10 @@ class WebFollowupTests(unittest.TestCase):
         url = "/api/tasks/original"
         self.assertEqual(client.delete(url, base_url=base_url).status_code, 401)
         with client.session_transaction(base_url=base_url) as session:
-            session["user"] = {"user_id": "accountB"}
+            session["user"] = {"user_id": "accountB", "email": "test@example.invalid"}
         self.assertEqual(client.delete(url, base_url=base_url).status_code, 404)
         with client.session_transaction(base_url=base_url) as session:
-            session["user"] = {"user_id": "accountA"}
+            session["user"] = {"user_id": "accountA", "email": "owner@example.invalid"}
         service._set_progress(self.directory, "running", "正在建表")
         self.assertEqual(client.delete(url, base_url=base_url).status_code, 400)
         service._set_progress(self.directory, "completed", "完成")
@@ -197,11 +253,11 @@ class WebFollowupTests(unittest.TestCase):
         url = "/api/tasks/original/rename"
         self.assertEqual(client.post(url, base_url=base_url, json={"title": "新名稱"}).status_code, 401)
         with client.session_transaction(base_url=base_url) as session:
-            session["user"] = {"user_id": "accountB"}
+            session["user"] = {"user_id": "accountB", "email": "test@example.invalid"}
         self.assertEqual(client.post(url, base_url=base_url, json={"title": "新名稱"}).status_code, 404)
         self.assertOriginalUnchanged()
         with client.session_transaction(base_url=base_url) as session:
-            session["user"] = {"user_id": "accountA"}
+            session["user"] = {"user_id": "accountA", "email": "owner@example.invalid"}
         self.assertEqual(client.post(url, base_url=base_url, json={"title": "  "}).status_code, 400)
         result = client.post(url, base_url=base_url, json={"title": "  期末成績任務  "})
         self.assertEqual(result.get_json(), {"title": "期末成績任務"})

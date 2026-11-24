@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>織格 Gridloom</title>
+  <title>織格 WeaveSheet</title>
   <style>
     :root {
       --primary: #365b43;
@@ -242,21 +242,30 @@
 {% set bug_report_url = "https://forms.gle/ydR1tWtpt4u2y1b96" %}
 {% if not user %}
 <header>
-  <img class="brand" src="{{ url_for('brand_asset', asset='logo-name.png') }}" alt="織格 Gridloom">
+  <img class="brand" src="{{ url_for('brand_asset', asset='logo-name.png') }}" alt="織格 WeaveSheet">
   <div>
     <a href="{{ feedback_url }}" class="btn btn-outline" target="_blank" rel="noopener noreferrer">填寫使用回饋</a>
     <a href="{{ bug_report_url }}" class="btn btn-outline" target="_blank" rel="noopener noreferrer">填寫錯誤回報</a>
-    <a href="/login" class="btn">使用 Google 帳號登入</a>
+    <a href="/login" class="btn">{{ '更換 Google 帳號' if verified_user else '使用 Google 帳號登入' }}</a>
   </div>
 </header>
 
   <div style="max-width:520px; margin:60px auto; padding:20px;">
     <div class="card" style="text-align:center;">
       <h2 class="welcome-title">歡迎使用織格</h2>
+      {% if login_error %}<p role="alert">{{ login_error }}</p>{% endif %}
       <p class="welcome-tagline">跟 AI 聊需求，建出你的試算表</p>
+      {% if verified_user %}
+      <p>已驗證 <strong>{{ verified_user.email }}</strong></p>
+      <p>請用同一個 Google 帳號授權織格建立試算表。</p>
+      <form method="post" action="{{ url_for('authorize_build') }}">
+        <button type="submit" class="btn" style="margin-top:10px;">繼續授權建表</button>
+      </form>
+      {% else %}
       <p style="color:var(--muted);">登入後系統將自動隔離您的任務紀錄，並直接把試算表建立在您的 Google 雲端硬碟中。</p>
-      <p>請選擇要存放試算表的 Google 帳號。後續 Google 建表授權也要使用同一個信箱。</p>
-      <a href="/login" class="btn" style="margin-top:10px;">使用 Google 帳號登入並授權</a>
+      <p>先驗證要存放試算表的 Google 帳號，通過後再授權建表。</p>
+      <a href="/login" class="btn" style="margin-top:10px;">驗證 Google 帳號</a>
+      {% endif %}
     </div>
   </div>
 {% else %}
@@ -280,7 +289,7 @@
     </nav>
 
     <aside class="task-sidebar" id="taskSidebar" aria-label="任務">
-      <img class="brand" src="{{ url_for('brand_asset', asset='logo-name.png') }}" alt="織格 Gridloom">
+      <img class="brand" src="{{ url_for('brand_asset', asset='logo-name.png') }}" alt="織格 WeaveSheet">
       <fieldset class="mode-choices" id="modeChoices">
         <legend>建表模式</legend>
         <label><input type="radio" name="mode" id="modeQuick" value="quick" onchange="selectMode(this.value)">單表建置</label>

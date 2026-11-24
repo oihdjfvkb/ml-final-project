@@ -9,5 +9,6 @@ __pycache__/
 client_secret*.json
 oauth-client*.json
 oauth-web.json
+allowed-emails.local.txt
 tokens/
 .local-https/

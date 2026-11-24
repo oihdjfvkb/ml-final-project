@@ -15,7 +15,28 @@ from cloud import MANAGEMENT_SCOPES, SCRIPT_SCOPES
 
 WEB_CLIENT_FILE = HERE / "oauth-web.json"
 TOKEN_DIR = HERE / "tokens"
-WEB_SCOPES = MANAGEMENT_SCOPES + SCRIPT_SCOPES + ["openid"]  
+ALLOWED_EMAILS_FILE = HERE / "allowed-emails.local.txt"
+IDENTITY_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
+WEB_SCOPES = list(dict.fromkeys(MANAGEMENT_SCOPES + SCRIPT_SCOPES + IDENTITY_SCOPES))
+
+
+class WebsiteAccessDenied(Exception):
+    pass
+
+
+class GoogleAccountMismatch(WebsiteAccessDenied):
+    pass
+
+
+def is_allowed_email(email: str) -> bool:
+    if not isinstance(email, str) or not email.strip():
+        return False
+    try:
+        lines = ALLOWED_EMAILS_FILE.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, UnicodeError):
+        return False
+    allowed = {line.strip().casefold() for line in lines if not line.lstrip().startswith("#")}
+    return email.strip().casefold() in allowed
 
 def _read_web_client_config():
     if not WEB_CLIENT_FILE.is_file():
@@ -36,22 +57,24 @@ def configured_local_callback(redirect_uri: str) -> str:
     return candidate if candidate in registered else redirect_uri
 
 
-def _build_flow(redirect_uri: str, state: str = None) -> Flow:
+def _build_flow(redirect_uri: str, state: str = None, *, scopes: list[str]) -> Flow:
     return Flow.from_client_config(
         _read_web_client_config(),
-        scopes=WEB_SCOPES,
+        scopes=scopes,
         state=state,
         redirect_uri=redirect_uri,
     )
 
 
-def get_google_login_url(redirect_uri: str) -> tuple[str, str, str | None]:
-    flow = _build_flow(redirect_uri)
-    auth_url, state = flow.authorization_url(
-        access_type="offline",
-        include_granted_scopes="true",
-        prompt="select_account consent",
-    )
+def get_google_login_url(redirect_uri: str, *, verified_user: dict | None = None) -> tuple[str, str, str | None]:
+    scopes = WEB_SCOPES if verified_user else IDENTITY_SCOPES
+    flow = _build_flow(redirect_uri, scopes=scopes)
+    if verified_user:
+        auth_url, state = flow.authorization_url(
+            access_type="offline", prompt="consent", login_hint=verified_user["user_id"],
+        )
+    else:
+        auth_url, state = flow.authorization_url(access_type="online", prompt="select_account")
     return auth_url, state, getattr(flow, "code_verifier", None)
 
 
@@ -69,8 +92,11 @@ def complete_google_login(
     authorization_response: str,
     state: str,
     code_verifier: str | None = None,
+    *,
+    verified_user: dict | None = None,
 ) -> dict:
-    flow = _build_flow(redirect_uri, state=state)
+    scopes = WEB_SCOPES if verified_user else IDENTITY_SCOPES
+    flow = _build_flow(redirect_uri, state=state, scopes=scopes)
 
     if code_verifier:
         flow.code_verifier = code_verifier
@@ -78,14 +104,21 @@ def complete_google_login(
     creds = flow.credentials
 
     profile = _google_profile(creds.token)
+    email = profile.get("email")
+    if profile.get("email_verified") is not True or not is_allowed_email(email):
+        raise WebsiteAccessDenied()
 
     user_id = profile["sub"]
-    TOKEN_DIR.mkdir(parents=True, exist_ok=True)
-    (TOKEN_DIR / f"{user_id}.json").write_text(creds.to_json(), encoding="utf-8")
+    email = email.strip().casefold()
+    if verified_user:
+        if user_id != verified_user["user_id"] or email != verified_user["email"]:
+            raise GoogleAccountMismatch()
+        TOKEN_DIR.mkdir(parents=True, exist_ok=True)
+        (TOKEN_DIR / f"{user_id}.json").write_text(creds.to_json(), encoding="utf-8")
 
     return {
         "user_id": user_id,
-        "email": profile.get("email", ""),
+        "email": email,
         "name": profile.get("name", profile.get("email", "使用者")),
     }
 
