@@ -273,6 +273,7 @@
     <nav class="rail" aria-label="工作區操作">
       <button type="button" class="btn rail-square" id="newTaskButton" aria-label="新增任務" onclick="newTask()"><span>新增</span><span>任務</span></button>
       <button type="button" class="btn btn-outline rail-square" id="taskToggle" aria-controls="taskSidebar" aria-expanded="true" aria-label="收起側欄" onclick="toggleTaskSidebar()"><span id="taskToggleVerb">收起</span><span>側欄</span></button>
+      <button type="button" class="btn btn-outline rail-square" style="margin-top:var(--rail-button-size)" aria-label="開啟使用說明" onclick="document.getElementById('helpDialog').showModal()"><span>使用</span><span>說明</span></button>
       <div class="rail-footer">
         <a href="{{ feedback_url }}" class="btn btn-outline rail-square feedback-link" aria-label="填寫使用回饋" target="_blank" rel="noopener noreferrer"><span>使用</span><span>回饋</span><span class="feedback-sparkles" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></a>
         <a href="{{ bug_report_url }}" class="btn btn-outline rail-square" aria-label="填寫錯誤回報" target="_blank" rel="noopener noreferrer"><span>錯誤</span><span>回報</span></a>
@@ -347,6 +348,21 @@
       <div id="statusBox" style="margin-top:14px;"></div>
     </section>
   </main>
+
+<dialog id="helpDialog" aria-labelledby="helpTitle">
+  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+  <h2 id="helpTitle">使用說明</h2>
+  <ol>
+    <li>點選「新增任務」，選擇建表模式，輸入想建立的表格需求並傳送。也可以繼續對話補充需求。</li>
+    <li>確認方案與建表設定；需要寄送邀請時，也請確認信件內容。</li>
+    <li>確認檔名後開始部署，依畫面提示使用登入織格的同一個 Google 帳號完成授權。</li>
+    <li>建表完成後，從畫面開啟總表和使用說明。若要調整需求，可以回到原任務繼續討論並規劃新版。</li>
+  </ol>
+  <p>目前系統處於測試階段，Google 授權約七天後可能到期。建表時若遇到授權錯誤，請先從左下角帳號選單登出，再用原帳號重新登入並完成授權；若問題仍存在，請透過「錯誤回報」告訴我們。</p>
+  <div class="feedback-actions">
+    <button type="button" class="btn" onclick="document.getElementById('helpDialog').close()">關閉</button>
+  </div>
+</dialog>
 
 <dialog id="renameDialog" aria-labelledby="renameTitle">
   <form onsubmit="saveTaskName(event)">
