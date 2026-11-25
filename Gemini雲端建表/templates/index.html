@@ -258,14 +258,14 @@
       <p class="welcome-tagline">跟 AI 聊需求，建出你的試算表</p>
       {% if verified_user %}
       <p>已驗證 <strong>{{ verified_user.email }}</strong></p>
-      <p class="account-warning"><strong>⚠ 注意</strong><br>接下來的建表授權，以及部署後開啟 Google 建表頁，都要使用上方已驗證的信箱。若 Google 顯示其他帳號，請先切換回這個帳號。</p>
+      <p class="account-warning"><strong>⚠ 注意</strong><br>建表授權及開啟 Google 建表頁時，請使用上方已驗證的信箱。若 Google 網頁右上角顯示不同帳號，請在 Google 網頁切換帳號後重試。</p>
       <form method="post" action="{{ url_for('authorize_build') }}">
         <input type="hidden" name="account" value="{{ verified_user.user_id }}">
         <button type="submit" class="btn" style="margin-top:10px;">繼續授權建表</button>
       </form>
       {% else %}
       <p style="color:var(--muted);">登入後系統將自動隔離您的任務紀錄，並直接把試算表建立在您的 Google 雲端硬碟中。</p>
-      <p class="account-warning"><strong>⚠ 注意</strong><br>請選擇已獲准試用的 Google 帳號。之後授權建表，以及開啟 Google 建表頁時，都要使用同一個帳號。</p>
+      <p class="account-warning"><strong>⚠ 注意</strong><br>請選擇已獲准試用的 Google 帳號，後續授權及建表也要使用同一帳號。若 Google 網頁右上角顯示不同帳號，請在 Google 網頁切換。</p>
       <a href="/login" class="btn" style="margin-top:10px;">驗證 Google 帳號</a>
       {% endif %}
       <div class="feedback-actions" style="justify-content:center; margin-top:16px;">
@@ -937,7 +937,7 @@ function renderProgress(data) {
     const help = document.getElementById('authorizationAccountHelp');
     const wasOpen = help?.open && help.dataset?.runId === data.runId;
     box.innerHTML = `<div class="alert"><strong>第 3 步：開啟 Google 建表頁</strong><br>
-      <span class="account-warning"><strong>⚠ 注意</strong><br>${account}</span><br>${escapeHtml(p.message)}<br><br>
+      <span class="account-warning" style="display:block; text-align:left;"><strong>⚠ 注意</strong><br>${account}</span><br>${escapeHtml(p.message)}<br><br>
       <a href="${escapeHtml(p.launchUrl)}" target="_blank" rel="noopener" class="btn">前往 Google 完成建表授權</a>
       <details id="authorizationAccountHelp" data-run-id="${escapeHtml(data.runId)}"${wasOpen ? ' open' : ''}>
         <summary>遇到帳號問題？</summary>
