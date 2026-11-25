@@ -12,3 +12,4 @@ oauth-web.json
 allowed-emails.local.txt
 tokens/
 .local-https/
+.local-auth/

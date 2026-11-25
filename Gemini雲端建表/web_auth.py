@@ -105,7 +105,7 @@ def complete_google_login(
 
     profile = _google_profile(creds.token)
     email = profile.get("email")
-    if profile.get("email_verified") is not True or not is_allowed_email(email):
+    if profile.get("email_verified") is not True or not isinstance(email, str) or not email.strip():
         raise WebsiteAccessDenied()
 
     user_id = profile["sub"]
@@ -113,6 +113,9 @@ def complete_google_login(
     if verified_user:
         if user_id != verified_user["user_id"] or email != verified_user["email"]:
             raise GoogleAccountMismatch()
+    if not is_allowed_email(email):
+        raise WebsiteAccessDenied()
+    if verified_user:
         TOKEN_DIR.mkdir(parents=True, exist_ok=True)
         (TOKEN_DIR / f"{user_id}.json").write_text(creds.to_json(), encoding="utf-8")
 

@@ -20,9 +20,33 @@ import main
 import web_auth
 import web_service as service
 from app import app
+from oauth_sessions import OAuthSessions
 
 
 class WebFollowupTests(unittest.TestCase):
+    def test_mismatched_second_account_can_retry_even_if_not_allowlisted(self):
+        client = app.test_client()
+        base = "https://localhost"
+        expected = {"user_id": "accountA", "email": "owner@example.invalid"}
+        with client.session_transaction(base_url=base) as session:
+            session["oauth_browser_id"] = "browser"
+            session["verified_user"] = expected
+        self.oauth_sessions.save("state", "browser", redirect_uri=base + "/auth/callback",
+                                 code_verifier=None, verified_user=expected)
+        with patch.object(web_auth, "_build_flow") as flow, \
+                patch.object(web_auth, "_google_profile", return_value={
+                    "sub": "accountB", "email": "other@example.invalid", "email_verified": True,
+                }):
+            response = client.get("/auth/callback?state=state&code=test", base_url=base)
+        self.assertEqual(response.status_code, 403)
+        html = response.get_data(as_text=True)
+        self.assertIn("建表授權使用了不同的 Google 帳號", html)
+        self.assertIn("owner@example.invalid", html)
+        self.assertIn("繼續授權建表", html)
+        with client.session_transaction(base_url=base) as session:
+            self.assertEqual(session["verified_user"], expected)
+            self.assertNotIn("user", session)
+
     def test_allowlist_removal_blocks_existing_session(self):
         client = app.test_client()
         base = "https://localhost"
@@ -46,11 +70,13 @@ class WebFollowupTests(unittest.TestCase):
             (True, "accountA", "owner@example.invalid", True, 302),
         ):
             with self.subTest(build=build, email=email, verified=verified):
+                expected = {"user_id": "accountA", "email": "owner@example.invalid"} if build else None
                 with client.session_transaction(base_url=base) as session:
-                    session["oauth_state"] = "test-state"
-                    session["oauth_build_authorization"] = build
+                    session["oauth_browser_id"] = "browser"
                     if build:
-                        session["verified_user"] = {"user_id": "accountA", "email": "owner@example.invalid"}
+                        session["verified_user"] = expected
+                self.oauth_sessions.save("test-state", "browser", redirect_uri=base + "/auth/callback",
+                                         code_verifier=None, verified_user=expected)
                 with patch.object(web_auth, "TOKEN_DIR", token_dir), \
                         patch.object(web_auth, "_build_flow") as build_flow, \
                         patch.object(web_auth, "_google_profile", return_value={
@@ -67,16 +93,46 @@ class WebFollowupTests(unittest.TestCase):
                     self.assertIn("繼續授權建表", client.get("/", base_url=base).get_data(as_text=True))
         with patch("app.get_google_login_url") as google_url:
             client = app.test_client()
-            self.assertEqual(client.post("/login/authorize", base_url=base).status_code, 303)
+            self.assertEqual(client.post("/login/authorize", base_url=base).status_code, 400)
             google_url.assert_not_called()
+
+            with client.session_transaction(base_url=base) as session:
+                session["verified_user"] = {"user_id": "accountA", "email": "removed@example.invalid"}
+            response = client.post("/login/authorize", base_url=base)
+            self.assertEqual(response.status_code, 403)
+            self.assertIn("尚未開放試用", response.get_data(as_text=True))
+            google_url.assert_not_called()
+
+    def test_parallel_login_survives_restart_and_rejects_replay(self):
+        base = "https://localhost"
+        client = app.test_client()
+        user = {"user_id": "accountA", "email": "owner@example.invalid"}
+        with patch("app.configured_local_callback", side_effect=lambda uri: uri), \
+                patch("app.get_google_login_url", side_effect=[
+                    ("https://accounts.google.test/", "first", "verifier1"),
+                    ("https://accounts.google.test/", "second", "verifier2"),
+                ]), patch.dict(app.config, {"SECRET_KEY": self.oauth_sessions.signing_key()}):
+            for _ in range(2):
+                self.assertEqual(client.get("/login", base_url=base).status_code, 302)
+        reopened = OAuthSessions(self.oauth_sessions.path)
+        with patch.dict(app.config, {"OAUTH_SESSIONS": reopened, "SECRET_KEY": reopened.signing_key()}), \
+                patch("app.complete_google_login", return_value=user) as complete:
+            first = "/auth/callback?code=test&state=first"
+            self.assertEqual(app.test_client().get(first, base_url=base).status_code, 400)
+            self.assertEqual(client.get(first, base_url=base).status_code, 302)
+            self.assertEqual(client.get(first, base_url=base).status_code, 400)
+            self.assertEqual(client.get("/auth/callback?code=test&state=second", base_url=base).status_code, 302)
+            self.assertEqual([call.args[3] for call in complete.call_args_list], ["verifier1", "verifier2"])
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.outputs = Path(self.temp.name)
+        self.oauth_sessions = OAuthSessions(self.outputs / "oauth.sqlite3")
         self.allowlist = self.outputs / "allowed-emails.local.txt"
         self.allowlist.write_text("owner@example.invalid\ntest@example.invalid\n", encoding="utf-8")
         self.addCleanup(patch.stopall)
+        patch.dict(app.config, {"OAUTH_SESSIONS": self.oauth_sessions}).start()
         patch.object(web_auth, "ALLOWED_EMAILS_FILE", self.allowlist).start()
         patch.object(service, "OUTPUTS", self.outputs).start()
         patch.object(service, "_api_key", return_value="offline-test").start()

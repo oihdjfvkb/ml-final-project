@@ -28,9 +28,11 @@ from web_service import (
     start_async_build,
 )
 from main import parse_json
+from oauth_sessions import OAuthSessions
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("FLASK_SECRET_KEY") or secrets.token_hex(32)
+app.config["OAUTH_SESSIONS"] = OAuthSessions(Path(app.root_path) / ".local-auth" / "oauth.sqlite3")
+app.secret_key = os.environ.get("FLASK_SECRET_KEY") or app.config["OAUTH_SESSIONS"].signing_key()
 app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax")
 # 支援部署到 Render 等反向代理平台時正確辨識 HTTPS 網址
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
@@ -52,7 +54,10 @@ def current_user():
 
 @app.route("/")
 def index():
-    return render_template("index.html", user=current_user(), verified_user=session.get("verified_user"))
+    user = current_user()
+    if not user and "oauth_browser_id" not in session:
+        session["oauth_browser_id"] = secrets.token_urlsafe(32)
+    return render_template("index.html", user=user, verified_user=session.get("verified_user"))
 
 
 @app.get("/brand/<asset>")
@@ -70,24 +75,44 @@ def login():
     if configured_uri != redirect_uri:
         # Start on the configured host so the callback receives the same session cookie.
         return redirect(urljoin(configured_uri, url_for("login")))
-    session.clear()
+    session.pop("user", None)
+    session.pop("verified_user", None)
     return start_google_flow(redirect_uri)
 
 
 def start_google_flow(redirect_uri, *, verified_user=None):
     auth_url, state, code_verifier = get_google_login_url(redirect_uri, verified_user=verified_user)
-    session["oauth_state"] = state
-    session["code_verifier"] = code_verifier
-    session["oauth_build_authorization"] = verified_user is not None
+    browser_id = session.get("oauth_browser_id")
+    if not browser_id:
+        browser_id = secrets.token_urlsafe(32)
+        session["oauth_browser_id"] = browser_id
+    app.config["OAUTH_SESSIONS"].save(
+        state, browser_id, redirect_uri=redirect_uri, code_verifier=code_verifier,
+        verified_user=verified_user,
+    )
     return redirect(auth_url)
 
 
 @app.post("/login/authorize")
 def authorize_build():
     verified_user = session.get("verified_user")
-    if not verified_user or not is_allowed_email(verified_user["email"]):
+    if not verified_user:
+        return render_template(
+            "index.html", user=None,
+            login_error="第一步的帳號驗證已失效，請重新點「驗證 Google 帳號」。",
+        ), 400
+    if not is_allowed_email(verified_user["email"]):
         session.pop("verified_user", None)
-        return redirect(url_for("index"), code=303)
+        session.pop("user", None)
+        return render_template(
+            "index.html", user=None,
+            login_error="這個 Google 帳號尚未開放試用。請更換帳號，或將你的 Google 信箱告訴織格管理者。",
+        ), 403
+    if request.form.get("account") != verified_user["user_id"]:
+        return render_template(
+            "index.html", user=None, verified_user=verified_user,
+            login_error="目前已驗證的帳號已變更。請核對下方信箱後，再繼續授權建表。",
+        ), 400
     return start_google_flow(url_for("auth_callback", _external=True), verified_user=verified_user)
 
 
@@ -96,34 +121,52 @@ def auth_callback():
     if not request.args:
         return redirect(url_for("index"))
 
-    state = session.get("oauth_state")
-    if not state or request.args.get("state") != state:
-        return "OAuth 狀態驗證失敗，請回首頁重新登入。", 400
-    session.pop("oauth_state", None)
-    code_verifier = session.pop("code_verifier", None)
-    build_authorization = session.pop("oauth_build_authorization", None)
-    verified_user = session.pop("verified_user", None) if build_authorization else None
-    if build_authorization is None or (build_authorization and not verified_user):
-        return "登入流程已失效，請回首頁重新登入。", 400
-    if not request.args.get("code") or request.args.get("error"):
-        return "Google 沒有完成授權，請回首頁重新登入。", 400
+    state = request.args.get("state")
     redirect_uri = url_for("auth_callback", _external=True)
-    try:
-        user_info = complete_google_login(
-            redirect_uri, request.url, state, code_verifier, verified_user=verified_user,
-        )
-    except GoogleAccountMismatch:
+    browser_id = session.get("oauth_browser_id")
+    attempt = app.config["OAUTH_SESSIONS"].consume(state, browser_id, redirect_uri)
+    if attempt is None:
         return render_template(
             "index.html", user=None,
-            login_error=f"建表授權使用了不同的 Google 帳號。請重新驗證，並更換為 {verified_user['email']} 完成授權。",
+            login_error="這次登入已失效或已使用。請在同一個瀏覽器回到首頁，重新點「驗證 Google 帳號」。",
+        ), 400
+    verified_user = attempt["verified_user"]
+    if verified_user and session.get("verified_user") != verified_user:
+        return render_template(
+            "index.html", user=current_user(), verified_user=session.get("verified_user"),
+            login_error="登入帳號已變更，請回首頁核對帳號後再授權。",
+        ), 400
+    if verified_user:
+        session.pop("verified_user", None)
+    if not request.args.get("code") or request.args.get("error"):
+        message = "Google 沒有完成帳號驗證。請重新驗證，或確認該帳號是否可參與試用。"
+        if verified_user and is_allowed_email(verified_user["email"]):
+            session["verified_user"] = verified_user
+            message = f"Google 沒有完成建表授權。請使用 {verified_user['email']} 再試一次。若 Google 仍顯示沒有存取權，請將信箱和畫面訊息告訴織格管理者。"
+        return render_template(
+            "index.html", user=None, verified_user=session.get("verified_user"), login_error=message,
+        ), 400
+    try:
+        user_info = complete_google_login(
+            redirect_uri, request.url, state, attempt["code_verifier"], verified_user=verified_user,
+        )
+    except GoogleAccountMismatch:
+        session.pop("user", None)
+        if is_allowed_email(verified_user["email"]):
+            session["verified_user"] = verified_user
+        return render_template(
+            "index.html", user=None, verified_user=session.get("verified_user"),
+            login_error=f"建表授權使用了不同的 Google 帳號。請更換為 {verified_user['email']} 再完成授權。",
         ), 403
     except WebsiteAccessDenied:
         session.pop("user", None)
         return render_template(
             "index.html", user=None,
-            login_error="此 Google 帳號尚未開放使用。請更換帳號，或請網站管理者協助。",
+            login_error="無法確認這個 Google 帳號是否已獲准試用。請更換帳號，或將你的 Google 信箱告訴織格管理者。",
         ), 403
-    if build_authorization:
+    if verified_user:
+        app.config["OAUTH_SESSIONS"].discard_browser(browser_id)
+        session.pop("oauth_browser_id", None)
         session["user"] = user_info
     else:
         session["verified_user"] = user_info
@@ -132,6 +175,7 @@ def auth_callback():
 
 @app.route("/logout")
 def logout():
+    app.config["OAUTH_SESSIONS"].discard_browser(session.get("oauth_browser_id"))
     session.clear()
     return redirect(url_for("index"))
 

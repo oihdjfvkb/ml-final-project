@@ -406,7 +406,7 @@ def start_async_build(user_id, run_id, file_title, callback_url_template, *,
                 _set_progress(
                     directory,
                     "awaiting_auth",
-                    "部署完成！請點擊下方按鈕開啟 Google 建表頁完成二次授權與初始化。",
+                    "部署完成！請開啟 Google 建表頁，依提示完成授權與初始化。",
                     launchUrl=launch_url,
                     reviewText=deployment_review(st["config"]),
                     secret=callback_secret,

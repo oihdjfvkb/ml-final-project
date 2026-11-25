@@ -2,7 +2,7 @@ function doGet(event) {
   if (!isWebOwner_()) return HtmlService.createHtmlOutput(`
     <meta charset="utf-8">
     <h1>無法使用目前的 Google 帳號開啟</h1>
-    <p>瀏覽器可能選用了其他 Google 帳號。請回到建表助手核對建表信箱。</p>
+    <p>系統無法確認目前使用的 Google 帳號與原建表帳號一致，因此未執行建表或管理操作。請回到建表助手核對建表信箱。</p>
     <p>切換到建表帳號後，再次開啟原本的授權連結。也可將連結貼到無痕視窗，只登入該帳號後重試。</p>`);
   const params = (event && event.parameter) || {};
   if (params.action === 'revisionCleanup') return revisionCleanupPage_();
@@ -119,7 +119,7 @@ function isWebOwner_() {
 
 function initializeFromWeb() {
   withLock_(() => {
-    requireThat_(isWebOwner_(), '請使用建立專案的 Google 帳號授權');
+    requireThat_(isWebOwner_(), '無法確認目前的 Google 帳號與原建表帳號一致。請切換到建表助手顯示的帳號，再開啟原本的授權連結。');
     const properties = properties_();
     requireThat_(!properties.getProperty('revision:retired'), '這版表格已停用，請開啟新版');
     const owner = email_(properties.getProperty(PROTOTYPE_ADMIN));

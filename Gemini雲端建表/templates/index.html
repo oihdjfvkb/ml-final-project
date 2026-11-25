@@ -225,6 +225,7 @@
     .msg-assistant { margin: 10px 0 12px; }
     .msg-assistant img { display: block; width: 26px; height: 26px; margin-bottom: 6px; }
     .welcome-title, .welcome-tagline { color: var(--primary); font-weight: 700; }
+    .account-warning { color: #713b2c; }
     .alert { padding: 10px 12px; border-radius: 6px; background: #eaf1e4; border-left: 4px solid var(--primary); margin: 10px 0; white-space: pre-wrap; font-size: 0.88rem; }
     .alert-warn { background: #f8eee3; border-left-color: #9b5c36; color: #743c21; }
     .alert-ok { background: #e8f1e3; border-left-color: #4d754c; color: #315735; }
@@ -253,19 +254,24 @@
   <div style="max-width:520px; margin:60px auto; padding:20px;">
     <div class="card" style="text-align:center;">
       <h2 class="welcome-title">歡迎使用織格</h2>
-      {% if login_error %}<p role="alert">{{ login_error }}</p>{% endif %}
+      {% if login_error %}<p class="account-warning" role="alert"><strong>⚠ 注意</strong><br>{{ login_error }}</p>{% endif %}
       <p class="welcome-tagline">跟 AI 聊需求，建出你的試算表</p>
       {% if verified_user %}
       <p>已驗證 <strong>{{ verified_user.email }}</strong></p>
-      <p>請用同一個 Google 帳號授權織格建立試算表。</p>
+      <p class="account-warning"><strong>⚠ 注意</strong><br>接下來的建表授權，以及部署後開啟 Google 建表頁，都要使用上方已驗證的信箱。若 Google 顯示其他帳號，請先切換回這個帳號。</p>
       <form method="post" action="{{ url_for('authorize_build') }}">
+        <input type="hidden" name="account" value="{{ verified_user.user_id }}">
         <button type="submit" class="btn" style="margin-top:10px;">繼續授權建表</button>
       </form>
       {% else %}
       <p style="color:var(--muted);">登入後系統將自動隔離您的任務紀錄，並直接把試算表建立在您的 Google 雲端硬碟中。</p>
-      <p>先驗證要存放試算表的 Google 帳號，通過後再授權建表。</p>
+      <p class="account-warning"><strong>⚠ 注意</strong><br>請選擇已獲准試用的 Google 帳號。之後授權建表，以及開啟 Google 建表頁時，都要使用同一個帳號。</p>
       <a href="/login" class="btn" style="margin-top:10px;">驗證 Google 帳號</a>
       {% endif %}
+      <div class="feedback-actions" style="justify-content:center; margin-top:16px;">
+        <button type="button" class="btn btn-outline" onclick="document.getElementById('helpDialog').showModal()">使用說明</button>
+        <button type="button" class="btn btn-outline" onclick="document.getElementById('updatesDialog').showModal()">更新修復</button>
+      </div>
     </div>
   </div>
 {% else %}
@@ -274,6 +280,7 @@
       <button type="button" class="btn rail-square" id="newTaskButton" aria-label="新增任務" onclick="newTask()"><span>新增</span><span>任務</span></button>
       <button type="button" class="btn btn-outline rail-square" id="taskToggle" aria-controls="taskSidebar" aria-expanded="true" aria-label="收起側欄" onclick="toggleTaskSidebar()"><span id="taskToggleVerb">收起</span><span>側欄</span></button>
       <button type="button" class="btn btn-outline rail-square" style="margin-top:var(--rail-button-size)" aria-label="開啟使用說明" onclick="document.getElementById('helpDialog').showModal()"><span>使用</span><span>說明</span></button>
+      <button type="button" class="btn btn-outline rail-square" aria-label="查看更新修復" onclick="document.getElementById('updatesDialog').showModal()"><span>更新</span><span>修復</span></button>
       <div class="rail-footer">
         <a href="{{ feedback_url }}" class="btn btn-outline rail-square feedback-link" aria-label="填寫使用回饋" target="_blank" rel="noopener noreferrer"><span>使用</span><span>回饋</span><span class="feedback-sparkles" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></a>
         <a href="{{ bug_report_url }}" class="btn btn-outline rail-square" aria-label="填寫錯誤回報" target="_blank" rel="noopener noreferrer"><span>錯誤</span><span>回報</span></a>
@@ -348,21 +355,6 @@
       <div id="statusBox" style="margin-top:14px;"></div>
     </section>
   </main>
-
-<dialog id="helpDialog" aria-labelledby="helpTitle">
-  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
-  <h2 id="helpTitle">使用說明</h2>
-  <ol>
-    <li>點選「新增任務」，選擇建表模式，輸入想建立的表格需求並傳送。也可以繼續對話補充需求。</li>
-    <li>確認方案與建表設定；需要寄送邀請時，也請確認信件內容。</li>
-    <li>確認檔名後開始部署，依畫面提示使用登入織格的同一個 Google 帳號完成授權。</li>
-    <li>建表完成後，從畫面開啟總表和使用說明。若要調整需求，可以回到原任務繼續討論並規劃新版。</li>
-  </ol>
-  <p>目前系統處於測試階段，Google 授權約七天後可能到期。建表時若遇到授權錯誤，請先從左下角帳號選單登出，再用原帳號重新登入並完成授權；若問題仍存在，請透過「錯誤回報」告訴我們。</p>
-  <div class="feedback-actions">
-    <button type="button" class="btn" onclick="document.getElementById('helpDialog').close()">關閉</button>
-  </div>
-</dialog>
 
 <dialog id="renameDialog" aria-labelledby="renameTitle">
   <form onsubmit="saveTaskName(event)">
@@ -944,12 +936,12 @@ function renderProgress(data) {
       '請使用登入網站的同一個 Google 帳號。若 Google 授權頁顯示不同帳號，請先切換。';
     const help = document.getElementById('authorizationAccountHelp');
     const wasOpen = help?.open && help.dataset?.runId === data.runId;
-    box.innerHTML = `<div class="alert"><strong>第二次 Google 授權</strong><br>
-      ${account}<br>${escapeHtml(p.message)}<br><br>
+    box.innerHTML = `<div class="alert"><strong>第 3 步：開啟 Google 建表頁</strong><br>
+      <span class="account-warning"><strong>⚠ 注意</strong><br>${account}</span><br>${escapeHtml(p.message)}<br><br>
       <a href="${escapeHtml(p.launchUrl)}" target="_blank" rel="noopener" class="btn">前往 Google 完成建表授權</a>
       <details id="authorizationAccountHelp" data-run-id="${escapeHtml(data.runId)}"${wasOpen ? ' open' : ''}>
         <summary>遇到帳號問題？</summary>
-        若 Google 授權頁使用的帳號和網站的建表帳號不同，可能會顯示「需要存取權」或拒絕授權。請切換到建表帳號後重開原連結，或在只登入該帳號的無痕視窗開啟。
+        Google 可能在開啟建表頁之前顯示「需要存取權」或拒絕授權。若建表頁無法確認目前帳號與原建表帳號一致，也會停止建表。請切換到上方列出的帳號後重開原連結，或在只登入該帳號的無痕視窗開啟。
       </details></div>`;
   } else if (p.status === 'error' && p.recovery === 'apps_script_access') {
     box.innerHTML = `<div class="alert alert-warn">
@@ -1039,6 +1031,41 @@ layoutWorkspace();
 refreshTaskList().catch(error => { byId('taskList').textContent = error.message; });
 </script>
 {% endif %}
+<dialog id="helpDialog" aria-labelledby="helpTitle">
+  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+  <h2 id="helpTitle">使用說明</h2>
+  <p><strong>全程請使用同一個 Google 帳號。</strong> 請使用已獲准試用的信箱登入；如果無法登入，請將你的 Google 信箱告訴織格管理者。試算表會建立在這個帳號的 Google 雲端硬碟。</p>
+  <ol>
+    <li><strong>驗證帳號。</strong> 在首頁點「驗證 Google 帳號」，選擇已加入名單的帳號。</li>
+    <li><strong>授權建表。</strong> 核對畫面上的信箱，再點「繼續授權建表」。如果 Google 顯示其他帳號，先切換回已驗證的帳號。</li>
+    <li><strong>開啟 Google 建表頁。</strong> 登入後點「新增任務」，選擇模式、描述需求，確認方案、設定和檔名後開始部署。部署完成後，點「前往 Google 完成建表授權」，仍用同一個帳號。建表完成後可開啟總表和該任務的使用說明。</li>
+  </ol>
+  <details>
+    <summary>常見錯誤 QA</summary>
+    <ul>
+      <li><strong>登入已失效或連結已使用。</strong> 回到織格首頁，在同一個瀏覽器重新點「驗證 Google 帳號」。</li>
+      <li><strong>帳號不符或 Google 顯示需要存取權。</strong> 核對織格顯示的信箱，切換回該帳號後重試原步驟。若已選對帳號仍被拒絕，請將登入用的 Google 信箱和畫面訊息告訴織格管理者。</li>
+      <li><strong>已進工作區，按傳送卻被要求登入。</strong> 先複製尚未送出的文字，再重新整理、登入並貼回。</li>
+      <li><strong>用了一段時間後無法建表。</strong> 測試模式的 Google 建表授權約七天到期。可從左下角帳號選單登出，再用原帳號重新登入並完成建表授權。</li>
+    </ul>
+    <p>如果還是無法繼續，請用「錯誤回報」告訴我們卡在哪一個按鈕或步驟，以及畫面顯示的訊息。</p>
+  </details>
+  <div class="feedback-actions" style="margin-top:16px;">
+    <button type="button" class="btn" onclick="document.getElementById('helpDialog').close()">關閉</button>
+  </div>
+</dialog>
+<dialog id="updatesDialog" aria-labelledby="updatesTitle">
+  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+  <h2 id="updatesTitle">更新修復</h2>
+  <ul>
+    <li>改善 Google 登入流程，讓不同登入分頁的驗證狀態分開處理。</li>
+    <li>加強帳號一致性檢查與錯誤提示，協助切換回建表帳號。</li>
+    <li>在登入頁與工作區提供使用說明，包含授權與常見問題的處理方式。</li>
+  </ul>
+  <div class="feedback-actions">
+    <button type="button" class="btn" onclick="document.getElementById('updatesDialog').close()">關閉</button>
+  </div>
+</dialog>
 <script>
 document.addEventListener('click', event => {
   const control = event.target.closest('button, .btn, .task-name, .task-rename');

@@ -218,13 +218,13 @@ async function main() {
     status: 'awaiting_auth', message: '請前往 Google 授權。', launchUrl: 'https://script.google.com/macros/s/test/exec',
   }};
   h.run(`renderState(${JSON.stringify(authorization)})`);
-  assert.match(h.get('statusBox').innerHTML, /第二次 Google 授權/);
+  assert.match(h.get('statusBox').innerHTML, /第 3 步：開啟 Google 建表頁/);
   assert.match(h.get('statusBox').innerHTML, /owner@example\.invalid/);
   assert.match(h.get('statusBox').innerHTML, /顯示不同帳號，請先切換到這個信箱/);
   assert.doesNotMatch(h.get('statusBox').innerHTML, /alert-warn/);
   assert.match(h.get('statusBox').innerHTML, /<details id="authorizationAccountHelp" data-run-id="original">/);
   assert.match(h.get('statusBox').innerHTML, /需要存取權/);
-  assert.match(h.get('statusBox').innerHTML, /和網站的建表帳號不同/);
+  assert.match(h.get('statusBox').innerHTML, /與原建表帳號一致，也會停止建表/);
   assert.match(h.get('statusBox').innerHTML, /無痕視窗/);
   const accountHelp = h.get('authorizationAccountHelp');
   accountHelp.open = true;
@@ -282,13 +282,30 @@ async function main() {
 
   const source = fs.readFileSync(path.join(__dirname, '..', 'Gemini雲端建表', 'Web初始化.gs'), 'utf8');
   const callback = 'https://test.invalid/api/callback/a/b/secret';
-  const server = vm.createContext({EXPECTED_WEB_CALLBACK: callback, HtmlService: {createHtmlOutput: text => text}});
+  const owner = 'owner@example.test';
+  let activeEmail = 'other@example.test';
+  let effectiveEmail = owner;
+  const server = vm.createContext({
+    EXPECTED_WEB_CALLBACK: callback,
+    EXPECTED_WEB_OWNER: owner,
+    HtmlService: {createHtmlOutput: text => text},
+    Session: {
+      getActiveUser: () => ({getEmail: () => activeEmail}),
+      getEffectiveUser: () => ({getEmail: () => effectiveEmail}),
+    },
+    email_: value => value.trim().toLowerCase(),
+    withLock_: callback => callback(),
+    requireThat_: (condition, message) => { if (!condition) throw new Error(message); },
+  });
   vm.runInContext(source, server);
-  vm.runInContext('isWebOwner_ = () => false', server);
   const wrongAccount = vm.runInContext('doGet({})', server);
-  assert.match(wrongAccount, /瀏覽器可能選用了其他 Google 帳號/);
+  assert.match(wrongAccount, /與原建表帳號一致，因此未執行建表/);
   assert.match(wrongAccount, /開啟原本的授權連結/);
-  vm.runInContext('isWebOwner_ = () => true', server);
+  assert.throws(() => vm.runInContext('initializeFromWeb()', server), /與原建表帳號一致/);
+  activeEmail = owner;
+  effectiveEmail = 'other@example.test';
+  assert.throws(() => vm.runInContext('initializeFromWeb()', server), /與原建表帳號一致/);
+  effectiveEmail = owner;
   const html = vm.runInContext(`doGet({parameter:{localCallback:${JSON.stringify(callback)}}})`, server);
   assert.ok(!html.includes('回到本機建表視窗'));
   assert.ok(!html.includes('id="guideText"'));
