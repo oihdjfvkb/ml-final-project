@@ -86,8 +86,8 @@ def delete_task(user_id, run_id):
             with session_lock(directory):
                 progress_file = directory / "web-progress.json"
                 progress = parse_json(progress_file.read_text(encoding="utf-8")) if progress_file.is_file() else {}
-                if progress.get("status") in ("running", "awaiting_auth"):
-                    raise ValueError("任務正在建表或等待授權，請先完成目前流程")
+                if progress.get("status") == "running":
+                    raise ValueError("任務正在建表，請等目前流程結束再刪除")
                 preferences = feedback_preferences(directory)
                 preferences["completedCount"] = completed_task_count(directory.parent, preferences)
                 preferences["dismissedRuns"] = [item for item in preferences.get("dismissedRuns", []) if item != run_id]

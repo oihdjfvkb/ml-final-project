@@ -503,7 +503,7 @@ function updateTaskList() {
 
 async function deleteTask(task) {
   if (busy) return;
-  if (!await showMessage('確定要刪除「' + task.title + '」嗎？\n網站伺服器上的對話和任務資料將永久刪除。已建立的 Google 試算表與 Apps Script 專案會保留。', {confirm: true})) return;
+  if (!await showMessage('確定要刪除「' + task.title + '」嗎？\n請先關閉該任務的 Google 建表頁，避免它繼續執行。網站伺服器上的對話和任務資料將永久刪除。已建立的 Google 試算表與 Apps Script 專案會保留。', {confirm: true})) return;
   setLoading(true, '正在刪除任務…');
   try {
     const response = await fetch(`/api/tasks/${encodeURIComponent(task.runId)}`, {method: 'DELETE'});
