@@ -298,6 +298,7 @@ async function main() {
     EXPECTED_WEB_CALLBACK: callback,
     EXPECTED_WEB_OWNER: owner,
     HtmlService: {createHtmlOutput: text => text},
+    ScriptApp: {AuthMode: {FULL: 'FULL'}, requireAllScopes() {}},
     Session: {
       getActiveUser: () => ({getEmail: () => activeEmail}),
       getEffectiveUser: () => ({getEmail: () => effectiveEmail}),
@@ -315,6 +316,10 @@ async function main() {
   effectiveEmail = 'other@example.test';
   assert.throws(() => vm.runInContext('initializeFromWeb()', server), /與原建表帳號一致/);
   effectiveEmail = owner;
+  server.ScriptApp.requireAllScopes = () => { throw new Error('Missing required consent'); };
+  assert.throws(() => vm.runInContext('doGet({})', server), /Missing required consent/);
+  assert.throws(() => vm.runInContext('initializeFromWeb()', server), /Missing required consent/);
+  server.ScriptApp.requireAllScopes = () => {};
   const html = vm.runInContext(`doGet({parameter:{localCallback:${JSON.stringify(callback)}}})`, server);
   assert.ok(!html.includes('回到本機建表視窗'));
   assert.ok(!html.includes('id="guideText"'));

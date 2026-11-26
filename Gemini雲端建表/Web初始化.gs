@@ -5,6 +5,9 @@ function doGet(event) {
     <p>系統無法確認目前使用的 Google 帳號與原建表帳號一致，因此未執行建表或管理操作。請回到建表助手核對建表信箱。</p>
     <p>切換到建表帳號後，再次開啟原本的授權連結。也可將連結貼到無痕視窗，只登入該帳號後重試。</p>`);
   const params = (event && event.parameter) || {};
+  // Granular consent can leave project scopes ungranted even after login.
+  // Ask Google to complete consent before returning an auto-starting build page.
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
   if (params.action === 'revisionCleanup') return revisionCleanupPage_();
   if (params.action) return masterActionPage_(params);
   const callback = String(params.localCallback || '');
@@ -118,6 +121,8 @@ function isWebOwner_() {
 }
 
 function initializeFromWeb() {
+  requireThat_(isWebOwner_(), '無法確認目前的 Google 帳號與原建表帳號一致。請切換到建表助手顯示的帳號，再開啟原本的授權連結。');
+  ScriptApp.requireAllScopes(ScriptApp.AuthMode.FULL);
   withLock_(() => {
     requireThat_(isWebOwner_(), '無法確認目前的 Google 帳號與原建表帳號一致。請切換到建表助手顯示的帳號，再開啟原本的授權連結。');
     const properties = properties_();
