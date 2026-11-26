@@ -1001,7 +1001,7 @@ function setLoading(isLoading, msg = '') {
   busy = isLoading;
   updateActions();
   if (busy) {
-    byId('statusBox').textContent = msg;
+    byId('statusBox').innerHTML = `<div class="alert" role="status">⏳ ${escapeHtml(msg)}</div>`;
     const plan = byId('planCard');
     plan.scrollTop = plan.scrollHeight;
   }
