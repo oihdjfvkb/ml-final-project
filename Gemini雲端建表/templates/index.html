@@ -670,15 +670,21 @@ async function startTask() {
   const input = byId('promptInput');
   const text = input.value.trim();
   if (!text) return showMessage('請先輸入需求');
+  clearSentPrompt(input, text);
   showPendingMessage(text, 'AI 正在規劃方案…');
   setLoading(true, 'AI 正在規劃方案…');
+  let created = false;
   try {
     const data = await requestTask('/api/tasks', {mode: newTaskMode, request: text});
+    created = true;
     stopPolling();
-    clearSentPrompt(input, text);
     renderState(data);
     await refreshTaskList();
   } catch (error) {
+    if (!created) {
+      if (!input.value) { input.value = text; resizePrompt(input); }
+      renderState(currentTask);
+    }
     await showMessage(error.message);
   } finally {
     setLoading(false);
@@ -706,10 +712,13 @@ async function replyTask() {
   const text = input.value.trim();
   if (!text) return showMessage('請先輸入回覆或問題。');
   const completed = currentTask?.canCreateRevision === true;
+  clearSentPrompt(input, text);
   if (await sendReply(text, completed ? 'AI 正在回答問題…' : 'AI 正在更新方案…')) {
-    clearSentPrompt(input, text);
     const lastReply = currentTask?.postBuildChat?.at(-1);
     if (currentTask?.canCreateRevision && lastReply?.revisionRequested === true) await reviseTask(text);
+  } else if (!input.value) {
+    input.value = text;
+    resizePrompt(input);
   }
 }
 
