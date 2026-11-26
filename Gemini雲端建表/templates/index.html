@@ -26,6 +26,11 @@
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-outline { background: transparent; color: var(--primary); border: 1px solid var(--primary); }
     .btn-success { background: #3f6946; }
+    .btn-clay { background: #89573d; }
+    .btn-clay:hover { background: #70452f; }
+    .completion-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 16px; }
+    .completion-actions .btn { margin: 0; }
+    .completion-actions p { margin: 0; }
 
     .workspace {
       --task-width: 224px;
@@ -39,7 +44,7 @@
     .workspace.tasks-collapsed { grid-template-columns: var(--rail-width) 0 minmax(0, 1fr) minmax(0, 1fr); }
     .workspace.tasks-collapsed .task-sidebar { display: none; }
     .rail, .task-sidebar { position: sticky; top: 0; height: 100dvh; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
-    .rail { --rail-button-size: min(44px, calc(var(--rail-width) - 9px)); grid-area: rail; z-index: 2; padding: 16px 4px; background: #dce7d7; border-right: 1px solid #bfcfbb; }
+    .rail { --rail-button-size: min(44px, calc(var(--rail-width) - 9px)); grid-area: rail; z-index: 6; padding: 16px 4px; background: #dce7d7; border-right: 1px solid #bfcfbb; }
     .rail-square {
       display: grid;
       align-content: center;
@@ -47,6 +52,8 @@
       align-self: center;
       width: var(--rail-button-size);
       aspect-ratio: 1;
+      height: var(--rail-button-size);
+      flex: 0 0 var(--rail-button-size);
       padding: 0;
       font-size: 0.78rem;
       line-height: 1.15;
@@ -146,6 +153,7 @@
     #taskHeading { overflow-wrap: anywhere; }
     .composer-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 34px; }
     .composer-mode { margin-right: auto; color: var(--muted); }
+    .mobile-view-switch { display: none; }
 
     .conversation {
       --default-chat-height: clamp(480px, 55vh, 640px);
@@ -183,19 +191,25 @@
     }
 
     @media (max-width: 980px) {
-      .workspace, .workspace.tasks-collapsed { grid-template-columns: minmax(0, 1fr) minmax(0, 4fr); grid-template-areas: "rail tasks" "chat chat" "plan plan"; }
-      .workspace.tasks-collapsed { grid-template-areas: "rail rail" "chat chat" "plan plan"; }
-      .rail, .task-sidebar { position: relative; min-height: 0; height: auto; }
-      .rail { --rail-button-size: 44px; align-self: stretch; }
-      .workspace.tasks-collapsed .rail { flex-direction: row; align-items: center; flex-wrap: wrap; padding: 8px; }
-      .workspace.tasks-collapsed .rail-footer { margin: 0 0 0 auto; display: flex; align-items: center; }
-      .workspace.tasks-collapsed .account-popover { left: auto; right: 0; top: calc(100% + 6px); bottom: auto; }
-      .task-list { max-height: 26dvh; }
+      .workspace, .workspace.tasks-collapsed { --rail-width: 56px; grid-template-columns: var(--rail-width) minmax(0, 1fr); grid-template-areas: "rail chat"; height: 100dvh; min-height: 0; }
+      .rail { --rail-button-size: 44px; position: sticky; height: 100dvh; overflow-x: hidden; overflow-y: auto; scrollbar-width: none; }
+      .rail::-webkit-scrollbar { display: none; }
+      .account-popover { position: fixed; left: 62px; bottom: 16px; max-height: calc(100dvh - 32px); overflow-y: auto; z-index: 7; }
+      .task-sidebar { position: fixed; z-index: 5; left: var(--rail-width); top: 0; width: min(270px, calc(100vw - var(--rail-width))); height: 100dvh; box-shadow: 4px 0 12px #0002; }
+      .task-list { max-height: none; flex: 1; }
       .task-grip { display: none; }
+      .conversation-card, .plan-card { grid-area: chat; margin: 8px; height: calc(100dvh - 16px); overflow: auto; }
+      .conversation-card { display: flex; flex-direction: column; }
+      .conversation-card .conversation { flex: 1 1 0; height: auto; min-height: 0; }
+      .workspace:not(.show-plan) .plan-card, .workspace.show-plan .conversation-card { display: none; }
+      .conversation-card > h3, .plan-card > h3 { display: flow-root; }
+      .mobile-view-switch { display: inline-block; float: right; margin-left: 8px; }
+      .workspace:not(.tasks-collapsed) .conversation-card, .workspace:not(.tasks-collapsed) .plan-card { visibility: hidden; }
     }
 
     @media (max-width: 640px) {
       select, textarea, input[type="text"], .btn { font-size: 16px; padding: 10px; }
+      .rail .rail-square { padding: 0; font-size: 0.78rem; }
       .conversation { --default-chat-height: clamp(360px, 52vh, 520px); font-size: 16px; }
     }
 
@@ -222,8 +236,10 @@
 
     .msg-user { width: fit-content; max-width: 71.4286%; margin: 10px 0 12px auto; color: #3e251a; font-weight: 600; }
     .msg-user-content { padding: 9px 12px; border: 1px solid #c4d7bc; border-radius: 12px; background: #f9fbf4; overflow-wrap: anywhere; }
-    .msg-assistant { margin: 10px 0 12px; }
-    .msg-assistant img { display: block; width: 26px; height: 26px; margin-bottom: 6px; }
+    .msg-assistant { margin: 10px 0 12px; text-align: left; }
+    .msg-assistant img { display: block; width: 26px; height: 26px; margin: 0 0 6px 0; }
+    .msg-assistant.is-thinking { display: flex; align-items: center; gap: 8px; }
+    .msg-assistant.is-thinking img { margin: 0; flex: none; }
     .welcome-title, .welcome-tagline { color: var(--primary); font-weight: 700; }
     .account-warning { color: #713b2c; }
     .alert { padding: 10px 12px; border-radius: 6px; background: #eaf1e4; border-left: 4px solid var(--primary); margin: 10px 0; white-space: pre-wrap; font-size: 0.88rem; }
@@ -308,7 +324,7 @@
     </aside>
 
     <section class="card conversation-card" id="conversationCard" aria-labelledby="taskHeading">
-      <h3 id="taskHeading">新任務</h3>
+      <h3><button type="button" class="btn btn-outline mobile-view-switch" onclick="setMobileView(true)">方案建表</button><span id="taskHeading">新任務</span></h3>
       <div class="conversation">
         <div class="chat-box" id="chatLog">請在下方輸入想建立的試算表需求...</div>
         <textarea id="promptInput" rows="2" oninput="resizePrompt(this)" placeholder="例如：做一份活動報名表，欄位有姓名、班級和參加狀態（參加/候補/取消），統計參加人數。"></textarea>
@@ -323,7 +339,7 @@
 
     <!-- 右欄：方案預覽與雲端部署 -->
     <section class="card plan-card" id="planCard" aria-labelledby="planTitle" tabindex="0">
-      <h3 id="planTitle">方案確認與雲端建表</h3>
+      <h3 id="planTitle"><button type="button" class="btn btn-outline mobile-view-switch" onclick="setMobileView(false)">回討論頁</button>方案確認與雲端建表</h3>
       <div id="planArea" style="white-space:pre-wrap; line-height:1.6; color:var(--text);">尚未產生規劃方案。</div>
       <section id="invitationBox" hidden>
         <h4>建表前核對邀請信</h4>
@@ -420,10 +436,6 @@ function showMessage(message, options = {}) {
 }
 
 function resizePrompt(input) {
-  if (!input.value) {
-    input.style.height = '';
-    return;
-  }
   const log = byId('chatLog');
   const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight <= 2;
   const scrollTop = input.scrollTop;
@@ -435,10 +447,10 @@ function resizePrompt(input) {
   const conversation = input.parentElement;
   const gap = parseFloat(getComputedStyle(conversation).rowGap) || 0;
   const maxHeight = (conversation.clientHeight - gap) / 3;
-  const desiredHeight = input.scrollHeight + extraLine + borders;
+  const desiredHeight = input.scrollHeight + (input.value ? extraLine : 0) + borders;
   input.style.height = `${Math.min(Math.ceil(desiredHeight), Math.floor(maxHeight))}px`;
   input.style.minHeight = '';
-  input.scrollTop = input.selectionEnd === input.value.length ? input.scrollHeight : scrollTop;
+  input.scrollTop = input.value && input.selectionEnd === input.value.length ? input.scrollHeight : scrollTop;
   if (atBottom) log.scrollTop = log.scrollHeight;
 }
 
@@ -503,6 +515,7 @@ async function deleteTask(task) {
     }
     await refreshTaskList();
   } catch (error) {
+    renderState(currentTask);
     await showMessage(error.message);
   } finally {
     setLoading(false);
@@ -544,6 +557,18 @@ function toggleTaskSidebar() {
   button.setAttribute('aria-label', collapsed ? '展開側欄' : '收起側欄');
   byId('taskToggleVerb').textContent = collapsed ? '展開' : '收起';
   layoutWorkspace();
+}
+
+function setMobileView(showPlan) {
+  byId('workspace').classList.toggle('show-plan', showPlan);
+  layoutWorkspace();
+}
+
+if (window.matchMedia && window.matchMedia('(max-width: 980px)').matches) {
+  byId('workspace')?.classList.add('tasks-collapsed');
+  byId('taskToggle')?.setAttribute('aria-expanded', 'false');
+  byId('taskToggle')?.setAttribute('aria-label', '展開側欄');
+  if (byId('taskToggleVerb')) byId('taskToggleVerb').textContent = '展開';
 }
 
 function startSidebarDrag(event) {
@@ -645,6 +670,7 @@ async function startTask() {
   const input = byId('promptInput');
   const text = input.value.trim();
   if (!text) return showMessage('請先輸入需求');
+  showPendingMessage(text, 'AI 正在規劃方案…');
   setLoading(true, 'AI 正在規劃方案…');
   try {
     const data = await requestTask('/api/tasks', {mode: newTaskMode, request: text});
@@ -661,11 +687,13 @@ async function startTask() {
 
 async function sendReply(message, waitingText) {
   if (busy || !currentRunId) return false;
+  showPendingMessage(message, waitingText);
   setLoading(true, waitingText);
   try {
     renderState(await requestTask(`/api/tasks/${currentRunId}/reply`, {message}));
     return true;
   } catch (error) {
+    renderState(currentTask);
     await showMessage(error.message);
     return false;
   } finally {
@@ -816,8 +844,15 @@ function userMessage(text) {
   return `<div class="msg-user"><div class="msg-user-content">${escapeHtml(text)}</div></div>`;
 }
 
-function assistantMessage(text) {
-  return `<div class="msg-assistant"><img src="/brand/logo.png" alt="織格"><div>${escapeHtml(text)}</div></div>`;
+function assistantMessage(text, thinking = false) {
+  return `<div class="msg-assistant${thinking ? ' is-thinking' : ''}"><img src="/brand/logo.png" alt="織格"><div>${escapeHtml(text)}</div></div>`;
+}
+
+function showPendingMessage(text, waitingText) {
+  const log = byId('chatLog');
+  if (!currentRunId) log.innerHTML = '';
+  log.innerHTML += userMessage(text) + assistantMessage(waitingText, true);
+  log.scrollTop = log.scrollHeight;
 }
 
 function renderState(data) {
@@ -840,11 +875,14 @@ function renderState(data) {
   renderMode();
   const log = byId('chatLog');
   const messages = (data?.userTurns || []).map(userMessage);
+  const suggestions = draft?.suggestions || [];
+  const isReminder = text => /(?:建表後|尚未啟動|手動啟用)/.test(text) && /(?:批次寄送|寄送所有|定時同步|自動同步)/.test(text);
   if (draft?.answer) messages.push(assistantMessage(draft.answer));
   messages.push(
     chatNote('想請你確認的問題', draft?.questions || []),
     chatNote('方案更新', draft?.changes?.trim() ? [draft.changes] : []),
-    chatNote('可選改善（預設不套用）', draft?.suggestions || []),
+    chatNote('可選改善（預設不套用）', suggestions.filter(item => !isReminder(item))),
+    chatNote('貼心提醒', suggestions.filter(isReminder)),
     chatNote('目前無法支援', draft?.unsupported || []),
   );
   for (const turn of data?.postBuildChat || []) {
@@ -919,12 +957,12 @@ function renderProgress(data) {
     try {
       const url = new URL(guideUrl);
       if (url.protocol === 'https:' && url.host === 'drive.google.com') {
-        guide = `<p><a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer">開啟使用說明</a></p>`;
+        guide = `<a href="${escapeHtml(url.href)}" target="_blank" rel="noopener noreferrer" class="btn btn-clay">開啟使用說明</a>`;
       }
     } catch (_) { /* 舊任務可能沒有記錄使用說明連結。 */ }
-    box.innerHTML = `<div class="alert alert-ok"><strong>🎉 建表完成！</strong><br><br>
+    box.innerHTML = `<div class="alert alert-ok"><strong>🎉 建表完成！</strong><div class="completion-actions">
       <a href="${data.completion.masterUrl}" target="_blank" class="btn btn-success">開啟 Google 試算表總表</a>
-      ${guide}</div>`;
+      ${guide}</div></div>`;
     return;
   }
   const p = data.progress || {};
@@ -963,7 +1001,11 @@ function renderProgress(data) {
 function setLoading(isLoading, msg = '') {
   busy = isLoading;
   updateActions();
-  if (busy) byId('statusBox').textContent = msg;
+  if (busy) {
+    byId('statusBox').textContent = msg;
+    const plan = byId('planCard');
+    plan.scrollTop = plan.scrollHeight;
+  }
   else renderProgress(currentTask || {});
 }
 
@@ -1057,6 +1099,14 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
 <dialog id="updatesDialog" aria-labelledby="updatesTitle">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
   <h2 id="updatesTitle">更新修復</h2>
+  <h3>本次更新</h3>
+  <ul>
+    <li>調整窄螢幕版面，可切換討論與方案建表，並展開或收起任務側欄。</li>
+    <li>送出訊息後立即顯示內容及思考提示，方便確認系統正在處理。</li>
+    <li>重新整理建表後的使用說明，依寄送邀請、填寫和查看結果的順序介紹操作。</li>
+    <li>新建的 Apps Script 專案使用建表時確認的檔名。</li>
+  </ul>
+  <h3>先前更新</h3>
   <ul>
     <li>改善 Google 登入流程，讓不同登入分頁的驗證狀態分開處理。</li>
     <li>加強帳號一致性檢查與錯誤提示，協助切換回建表帳號。</li>

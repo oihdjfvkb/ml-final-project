@@ -65,6 +65,40 @@ function harness() {
   return {context, props, files, sent, deletedTriggers, job, group, setActive: value => { active = value; }};
 }
 
+// Exercise the real guide generator across independently selectable workflows.
+const guide = harness();
+guide.job.config.workflow.allowOwnerSubmit = false;
+const existingGuide = guide.files.get('guide-id');
+existingGuide.name = '成績登記表_使用說明.txt';
+existingGuide.content = '既有說明及已寄送的邀請紀錄';
+function usageGuide(count = 1) {
+  guide.job.count = count;
+  guide.props.set('prototype:job:' + jobId, JSON.stringify(guide.job));
+  return guide.context.buildUsageGuide_({jobId, count, masterUrl: 'https://docs.google.com/master'});
+}
+let usage = usageGuide();
+assert.ok(usage.baseGuideText.indexOf('【承辦人】先寄出填寫邀請') < usage.baseGuideText.indexOf('【填寫者】開啟分表並填寫'));
+assert.ok(usage.baseGuideText.indexOf('【填寫者】開啟分表並填寫') < usage.baseGuideText.indexOf('【承辦人】查看回收結果'));
+assert.match(usage.baseGuideText, /退回補正/);
+assert.match(usage.baseGuideText, /每 10 分鐘/);
+assert.doesNotMatch(usage.baseGuideText, /需要代送時/);
+assert.equal(usage.guideText, existingGuide.content, 'Existing invitation audit records must remain untouched');
+guide.job.config.workflow.allowAssigneeSubmit = false;
+guide.job.config.workflow.allowOwnerSubmit = true;
+delete guide.job.config.workflow.minutes;
+usage = usageGuide();
+assert.match(usage.baseGuideText, /這份表由承辦人確認送出/);
+assert.match(usage.baseGuideText, /需要代送時/);
+assert.doesNotMatch(usage.baseGuideText, /退回補正|每 10 分鐘|本次已選用定時同步/);
+guide.job.config.workflow.allowOwnerSubmit = false;
+assert.match(usageGuide().baseGuideText, /沒有啟用正式送出/);
+guide.job.config.statistics = [{id: 'count'}];
+usage = usageGuide(0);
+assert.match(usage.baseGuideText, /這次建立的是單表/);
+assert.match(usage.baseGuideText, /查看統計/);
+assert.doesNotMatch(usage.baseGuideText, /寄送邀請|【填寫者】|退回補正|定時同步/);
+assert.equal(existingGuide.content, '既有說明及已寄送的邀請紀錄');
+
 const mail = harness();
 const childLink = mail.context.masterInvitationSheetUrl_('child-id');
 const message = mail.context.invitationMessage_(jobId, mail.job, mail.group, true, childLink);

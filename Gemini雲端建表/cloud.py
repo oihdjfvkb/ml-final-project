@@ -49,8 +49,11 @@ def provision_project(state, save, client_file=None, recover_script_id=None, *, 
     if state.get("cloud", {}).get("scriptId"):
         raise ValueError("此任務已綁定部署專案，請用 --deploy 續跑")
 
-    title = "Gemini 建表 " + state["runId"]
     saved = state.get("provisionedProject", {})
+    # Existing pending tasks keep their original unique title for safe recovery.
+    legacy_title = "Gemini 建表 " + state["runId"]
+    title = saved.get("title") or (legacy_title if saved.get("status") == "pending" else
+                                  state.get("fileTitle") or (state.get("config") or {}).get("title") or "織格 WeaveSheet")
     if saved.get("scriptId"):
         if recover_script_id and recover_script_id != saved["scriptId"]:
             raise ValueError("此任務已記住另一個專案 ID")
@@ -59,12 +62,16 @@ def provision_project(state, save, client_file=None, recover_script_id=None, *, 
     if recover_script_id:
         if saved.get("status") != "pending" or not re.fullmatch(r"[A-Za-z0-9_-]+", recover_script_id):
             raise ValueError("只有建立結果未確認時，才能用 --script-id 提供已建立的專案")
+        if title != legacy_title:
+            raise ValueError("建立結果未確認，因專案名稱可能重複，無法安全辨識要接回的專案。請聯絡管理者處理。")
         token, _ = authorization or credentials(client_file, creation_only=True)
         project = google_request(token, "GET", "/projects/" + recover_script_id)
         if project.get("title") != title or project.get("parentId"):
             raise ValueError("專案名稱與本次任務不符，或該專案已綁定其他檔案")
     else:
         if saved.get("status") == "pending":
+            if title != legacy_title:
+                raise ValueError(f"上次建立結果未確認。專案「{title}」可能有同名檔案，請聯絡管理者處理。")
             raise ValueError(
                 f"上次建立結果未確認。請先在 Drive 查找「{title}」，找到後用 "
                 "--create-script-project --script-id 接回原任務"

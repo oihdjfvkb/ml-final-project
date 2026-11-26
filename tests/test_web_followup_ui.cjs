@@ -83,6 +83,8 @@ async function main() {
     guideUrl: 'https://drive.google.com/file/d/test/view', guideText: '不應直接顯示的完整說明',
   }})})`);
   assert.match(guideTest.get('statusBox').innerHTML, /開啟使用說明/);
+  assert.match(guideTest.get('statusBox').innerHTML, /class="completion-actions"/);
+  assert.match(guideTest.get('statusBox').innerHTML, /class="btn btn-clay">開啟使用說明/);
   assert.doesNotMatch(guideTest.get('statusBox').innerHTML, /不應直接顯示的完整說明/);
   guideTest.run(`renderState(${JSON.stringify({...completed, completion: {...completed.completion,
     guideUrl: 'https://evil.invalid/file',
@@ -107,7 +109,7 @@ async function main() {
   compose.run("clearSentPrompt(byId('promptInput'), '先前已送出的需求')");
   assert.equal(input.value, '正在撰寫需求');
   compose.run("clearSentPrompt(byId('promptInput'), '正在撰寫需求')");
-  assert.equal(input.style.height, '');
+  assert.equal(input.style.height, '200px');
   assert.equal(input.value, '');
   compose.run("selectMode('sync')");
   assert.equal(compose.get('modeSync').checked, true);

@@ -158,32 +158,64 @@ function buildUsageGuide_(result) {
   const store = properties_();
   const title = BUILD_REVISION.fileTitle || job.config.title;
   const guideName = title + '_使用說明.txt';
-  const instructions = [title + ' 使用說明', '總表：' + result.masterUrl, '請先核對資料和欄位是否符合需求。'];
+  const instructions = [title + ' 使用說明', '總表：' + result.masterUrl,
+    '先從這裡開始\n用建表時的 Google 帳號開啟總表，確認欄位、資料及填寫規則符合需求。' +
+    (result.count ? '\n本說明分成「承辦人」和「填寫者」兩部分，請依自己的角色閱讀。總表用來集中管理資料；分表是提供給各位填寫者的獨立試算表。' : '\n這次建立的是單表，可直接在表內填寫或整理資料。')];
   if (result.count) {
     instructions.push([
-      '承辦人批次寄送邀請',
+      '【承辦人】先寄出填寫邀請',
       '1. 用建表帳號開啟總表，在「管理」分頁的「全部填寫者」列點「寄送所有待寄邀請」。',
-      '2. 核對建表前已確認的主旨、內文及各封信的收件者。預覽包含各人的分表連結、送出說明，以及已設定要列出的負責項目。',
-      '3. 確認名單和內容後，按「確認並寄出 N 封邀請」。系統會逐人分享分表並寄出。請保留頁面直到顯示各封結果。',
-      '4. 若顯示「未寄出」，先核對分表分享和寄信設定，再從總表重新開啟批次寄送頁。若顯示「寄送狀態待核對」，先查寄件紀錄。重新開啟時，已寄出和狀態待核對的邀請會略過。'
+      '2. 預覽每封信的收件者、主旨和內文，確認分表連結及填寫說明正確。',
+      '3. 按「確認並寄出 N 封邀請」（N 是這次的寄送封數）。系統會分享分表並寄信，請等頁面顯示各封結果後再關閉。',
+      '只寄給一個人：在總表「管理」找到該人，點「寄送邀請」，預覽後按「確認並寄出」。'
     ].join('\n'));
-    instructions.push('要單獨寄送某封信，請在總表「管理」找到該人，點「寄送邀請」，核對後按「確認並寄出」。如需修改文案，回到建表助手直接描述要改的文案及適用對象，再按「送出回覆或提問」規劃新版。本使用說明會記錄收件者、實際主旨、內文及寄送結果。');
-    instructions.push('填寫者請用收到邀請的 Google 帳號開啟信中的分表，填寫開放的欄位。');
+    const filling = ['【填寫者】開啟分表並填寫',
+      '1. 用收到邀請的 Google 帳號，開啟信中的分表連結。',
+      '2. 填寫開放的欄位；受保護的欄位不能修改。'];
     if (assigneeCanSubmit_(job.config.workflow)) {
-      instructions.push('填寫者：到分表「送出」分頁勾選，等狀態顯示已回寫並鎖定。');
-      instructions.push('承辦人可從總表「管理」退回已送出的分表，選擇開放整份分表、單一分頁或同一分頁的指定儲存格，並可留言。總表先保留上次收到的資料，狀態改回未送出。填寫者從原分表「送出」查看說明，補正後再勾選送出。');
+      filling.push('3. 填好後，到分表「送出」分頁勾選確認送出。系統會檢查資料，請等狀態顯示已回寫並鎖定，才算完成。',
+        '如果畫面提示漏填或格式不符：回到資料分頁修正，再重新勾選送出。');
+    } else if (ownerCanSubmit_(job.config.workflow)) {
+      filling.push('3. 這份表由承辦人確認送出。填好後請通知承辦人，不需要自行勾選送出。');
+    } else {
+      filling.push('這份表沒有啟用正式送出；填好後請通知承辦人核對。');
     }
-    instructions.push('分表填寫期間，承辦人可在總表「管理」調整資料分頁或儲存格的額外鎖定。姓名、學號等固定欄位維持原有保護。');
-    if (typeof accessState_ === 'function') {
-      instructions.push('總表「管理」的「管理開放狀態」可逐份設定填寫或自行送出的時間，也可人工開放或關閉。時間留空表示不限。');
-    }
+    instructions.push(filling.join('\n'));
+    const management = ['【承辦人】查看回收結果',
+      '在總表查看已回寫的資料' +
+      (assigneeCanSubmit_(job.config.workflow) || ownerCanSubmit_(job.config.workflow)
+        ? '及送出狀態；填寫者在分表儲存內容，不代表已正式送出。' : '。')];
     if (ownerCanSubmit_(job.config.workflow)) {
-      instructions.push('承辦人可到總表「管理」點「送出並回寫」，確認後鎖定分表。');
+      management.push('需要代送時：到總表「管理」找到該人，點「送出並回寫」，核對後確認。系統會回寫資料並鎖定該份分表。');
     }
-    if (hasScheduledSync_(job.config)) instructions.push('由承辦人到「管理」啟用定時同步，每 ' + job.config.workflow.minutes + ' 分鐘回寫尚未送出的資料。正式送出另行確認。');
+    if ((job.config.statistics || []).length) management.push('查看統計：開啟總表「統計」分頁，查看本次方案設定的統計結果。');
+    instructions.push(management.join('\n'));
+    const adjustments = ['【承辦人】需要調整填寫權限時再看',
+      '以下功能不需要每次操作，只有要補正、限制填寫範圍或設定開放時間時才使用。'];
+    if (assigneeCanSubmit_(job.config.workflow)) {
+      adjustments.push('退回補正：在總表「管理」退回已送出的分表，選擇重新開放整份分表、單一分頁或同一分頁的多個儲存格，並可留下補正說明。總表會保留上次收到的資料，狀態改回未送出。填寫者回到原分表「送出」分頁查看說明，修正後再勾選送出。');
+    }
+    adjustments.push('調整可填範圍：分表尚在填寫時，可從總表「管理」調整資料分頁或儲存格的額外鎖定。原本不開放修改的固定欄位仍受保護。');
+    if (typeof accessState_ === 'function') {
+      adjustments.push('設定開放時間：在總表「管理」點「管理開放狀態」，選擇要調整的分表，設定填寫' +
+        (assigneeCanSubmit_(job.config.workflow) ? '或自行送出' : '') + '的開始與截止時間，也可人工開放或關閉。時間留空表示不限。');
+    }
+    instructions.push(adjustments.join('\n\n'));
+    if (hasScheduledSync_(job.config)) {
+      instructions.push('【承辦人】查看填寫中的進度（本次已選用定時同步）\n' +
+        '到總表「管理」啟用定時同步後，系統會每 ' + job.config.workflow.minutes +
+        ' 分鐘將尚未送出的資料回寫總表。這只是更新填寫進度，不會替填寫者正式送出，也不會因此鎖定分表。');
+    }
+    instructions.push('邀請沒有寄出時\n' +
+      '顯示「未寄出」：先看頁面的失敗原因，處理後從總表重新開啟寄送頁。\n' +
+      '顯示「寄送狀態待核對」：先查寄件紀錄，確認是否已寄出，避免重複寄送。\n' +
+      '重新開啟寄送頁時，已寄出及寄送狀態待核對的邀請會略過。本說明下方會保留實際收件者、主旨、內文與寄送結果。');
+  } else if ((job.config.statistics || []).length) {
+    instructions.push('查看統計\n開啟總表「統計」分頁，查看本次方案設定的統計結果。');
   }
-  if ((job.config.statistics || []).length) instructions.push('統計結果在總表的「統計」分頁。');
-  instructions.push('建表完成後，可回建表助手用「送出回覆或提問」詢問操作方式。要調整時，輸入修改需求並確認規劃新版；網頁版也可按「重新修改」。確認新版方案後才另建表格，原表會保留，已填資料不會自動搬到新版。');
+  instructions.push('有問題，或想修改這份表？\n' +
+    '操作不清楚：回到建表助手，在原任務對話中輸入問題並傳送。\n' +
+    '想改欄位、規則或邀請信：在原任務說明要改的內容；網頁版也可按「重新修改」。重新確認方案後，系統會另外建立新版，不會直接改動原表。原表會保留，已填資料不會自動搬到新版。');
   const guideText = instructions.join('\n\n');
   let id = store.getProperty('revision:guide-id');
   if (!id) {
