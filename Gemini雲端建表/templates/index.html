@@ -876,13 +876,12 @@ function renderState(data) {
   const log = byId('chatLog');
   const messages = (data?.userTurns || []).map(userMessage);
   const suggestions = draft?.suggestions || [];
-  const isReminder = text => /(?:建表後|尚未啟動|手動啟用)/.test(text) && /(?:批次寄送|寄送所有|定時同步|自動同步)/.test(text);
   if (draft?.answer) messages.push(assistantMessage(draft.answer));
   messages.push(
     chatNote('想請你確認的問題', draft?.questions || []),
     chatNote('方案更新', draft?.changes?.trim() ? [draft.changes] : []),
-    chatNote('可選改善（預設不套用）', suggestions.filter(item => !isReminder(item))),
-    chatNote('貼心提醒', suggestions.filter(isReminder)),
+    chatNote('可選改善（預設不套用）', suggestions),
+    chatNote('貼心提醒', draft?.reminders || []),
     chatNote('目前無法支援', draft?.unsupported || []),
   );
   for (const turn of data?.postBuildChat || []) {

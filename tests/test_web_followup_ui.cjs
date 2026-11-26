@@ -174,6 +174,13 @@ async function main() {
   assert.match(h.get('chatLog').innerHTML, /想請你確認的問題[\s\S]*成績是否限制在 0 至 100？/);
   assert.match(h.get('chatLog').innerHTML, /可選改善[\s\S]*&lt;b&gt;建議開啟定時同步&lt;\/b&gt;/);
   assert.equal(h.get('planArea').textContent, '成績表');
+  h.run(`renderState(${JSON.stringify({...draft, draft: {...draft.draft,
+    suggestions: [],
+    reminders: ['請等候寄送結果再關閉頁面。'],
+  }})})`);
+  assert.doesNotMatch(h.get('chatLog').innerHTML, /可選改善/);
+  assert.match(h.get('chatLog').innerHTML, /貼心提醒/);
+  assert.match(h.get('chatLog').innerHTML, /請等候寄送結果/);
   h.run('renderState(null)');
   assert.equal(h.get('btnReply').disabled, false);
   assert.equal(h.get('btnRevise').hidden, true);

@@ -119,6 +119,9 @@ PLANNER = (
     "資料欄寬與換行由程式自動處理；不用詢問欄寬，也不要承諾能自訂像素。"
     "如果有原方案與新增的修改要求，保留未要求變更的設定；修訂版會另建表格，不會更新舊表。"
     "在 suggestions 最多提出兩項建議，優先說明能解決限制的模式或替代方案。沒有合適建議就留空。"
+    "suggestions 只列尚未採用的新功能或替代做法。已採用功能的使用步驟放 reminders（貼心提醒），不可當成可選改善。"
+    "分類依目前已確認方案判斷，不依功能名稱或特定用詞判斷。同一功能尚未採用時可為 suggestions，採用後的操作注意事項才是 reminders。"
+    "reminders 不代表新增設定，不可擅自啟用未採用的同步或其他功能；沒有提醒時填空陣列。"
     "建議不算待確認問題，也不可加入 plan，除非使用者明確採用。"
     "即使沒有待確認問題，也可提出一項有用的新建議；具體交代怎麼做和能省哪一步，沒有就省略。"
     "若使用者有提問，在 answer 用白話直接回答，勿重述 plan；純規劃或修改未提問時，answer 留空。回答不能被當作已接受的設定。"
@@ -136,6 +139,7 @@ PLANNING_SCHEMA = {
         "questions": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "unsupported": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "suggestions": {"type": "array", "maxItems": 2, "items": {"type": "string", "minLength": 1}},
+        "reminders": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "statistics": {
             "type": "array", "maxItems": 30,
             "items": {
@@ -537,6 +541,7 @@ def print_plan(draft, previous, *, show_invitation=False):
         print("\n建表前核對邀請信\n" + format_invitation_review(invitation))
         print("\n可以直接描述要修改的文案和適用對象，或回覆「確認信件」。")
     for field, label in (("unsupported", "目前無法支援"), ("suggestions", "可選改善（預設不套用）"),
+                         ("reminders", "貼心提醒"),
                          ("questions", "想請你確認的問題")):
         old = {" ".join(item.split()) for item in (previous or {}).get(field, [])}
         new = [item for item in draft.get(field, []) if " ".join(item.split()) not in old]
