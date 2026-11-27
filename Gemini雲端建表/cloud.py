@@ -17,6 +17,13 @@ SCRIPT_SCOPES = [AUTH + name for name in (
 MANAGEMENT_SCOPES = [AUTH + name for name in ("script.projects", "script.deployments")]
 
 
+def project_scopes(config):
+    """Single-sheet jobs have no invitation sending actions."""
+    if config.get("mode") == "quick":
+        return [scope for scope in SCRIPT_SCOPES if scope != AUTH + "script.send_mail"]
+    return list(SCRIPT_SCOPES)
+
+
 def credentials(client_file, *, creation_only=False):
     management = os.environ.get("APPS_SCRIPT_ACCESS_TOKEN", "").strip()
     execution = os.environ.get("APPS_SCRIPT_RUN_TOKEN", "").strip()
@@ -54,6 +61,8 @@ def provision_project(state, save, client_file=None, recover_script_id=None, *, 
     legacy_title = "Gemini 建表 " + state["runId"]
     title = saved.get("title") or (legacy_title if saved.get("status") == "pending" else
                                   state.get("fileTitle") or (state.get("config") or {}).get("title") or "織格 WeaveSheet")
+    if not saved:
+        title = "織格 WeaveSheet"
     if saved.get("scriptId"):
         if recover_script_id and recover_script_id != saved["scriptId"]:
             raise ValueError("此任務已記住另一個專案 ID")
@@ -196,7 +205,7 @@ def publish(directory, state, save, script_id, access, client_file=None, *, brow
             "timeZone": "Asia/Taipei", "runtimeVersion": "V8",
             "webapp": {"access": access, "executeAs": "USER_DEPLOYING"},
             "executionApi": {"access": "MYSELF"},
-            "oauthScopes": SCRIPT_SCOPES,
+            "oauthScopes": project_scopes(config),
         }
         if browser_init:
             manifest["webapp"]["executeAs"] = "USER_ACCESSING"

@@ -216,7 +216,7 @@
     /* 卡片與表單元件：減少多餘留白，讓一屏可看完 */
     .card { background: var(--card); border-radius: 10px; padding: 14px 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
     h3 { margin: 0 0 10px 0; font-size: 1rem; border-bottom: 1px solid var(--border); padding-bottom: 6px; }
-    #planTitle { margin-bottom: 2px; }
+    #planTitle { position: sticky; top: -14px; z-index: 2; background: var(--card); padding-top: 14px; margin-top: -14px; margin-bottom: 2px; }
     label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 4px; }
     select, textarea, input[type="text"] { width: 100%; padding: 7px 10px; border: 1px solid var(--border); border-radius: 6px; background: #fffef9; color: var(--text); font-size: 0.9rem; margin-bottom: 10px; }
     input[type="checkbox"], input[type="radio"] { accent-color: var(--primary); }
@@ -242,6 +242,8 @@
     .msg-assistant.is-thinking img { margin: 0; flex: none; }
     .welcome-title, .welcome-tagline { color: var(--primary); font-weight: 700; }
     .account-warning { color: #713b2c; }
+    .authorization-alert { white-space: normal; }
+    .authorization-notice { color: #713b2c; margin: 0 0 12px; }
     .alert { padding: 10px 12px; border-radius: 6px; background: #eaf1e4; border-left: 4px solid var(--primary); margin: 10px 0; white-space: pre-wrap; font-size: 0.88rem; }
     .alert-warn { background: #f8eee3; border-left-color: #9b5c36; color: #743c21; }
     .alert-ok { background: #e8f1e3; border-left-color: #4d754c; color: #315735; }
@@ -263,7 +265,7 @@
   <div>
     <a href="{{ feedback_url }}" class="btn btn-outline" target="_blank" rel="noopener noreferrer">填寫使用回饋</a>
     <a href="{{ bug_report_url }}" class="btn btn-outline" target="_blank" rel="noopener noreferrer">填寫錯誤回報</a>
-    <a href="/login" class="btn">{{ '更換 Google 帳號' if verified_user else '使用 Google 帳號登入' }}</a>
+    <a href="/login" class="btn">使用 Google 帳號登入</a>
   </div>
 </header>
 
@@ -272,18 +274,9 @@
       <h2 class="welcome-title">歡迎使用織格</h2>
       {% if login_error %}<p class="account-warning" role="alert"><strong>⚠ 注意</strong><br>{{ login_error }}</p>{% endif %}
       <p class="welcome-tagline">跟 AI 聊需求，建出你的試算表</p>
-      {% if verified_user %}
-      <p>已驗證 <strong>{{ verified_user.email }}</strong></p>
-      <p class="account-warning"><strong>⚠ 注意</strong><br>建表授權及開啟 Google 建表頁時，請使用上方已驗證的信箱。若 Google 網頁右上角顯示不同帳號，請在 Google 網頁切換帳號後重試。</p>
-      <form method="post" action="{{ url_for('authorize_build') }}">
-        <input type="hidden" name="account" value="{{ verified_user.user_id }}">
-        <button type="submit" class="btn" style="margin-top:10px;">繼續授權建表</button>
-      </form>
-      {% else %}
       <p style="color:var(--muted);">登入後系統將自動隔離您的任務紀錄，並直接把試算表建立在您的 Google 雲端硬碟中。</p>
-      <p class="account-warning"><strong>⚠ 注意</strong><br>請選擇已獲准試用的 Google 帳號，後續授權及建表也要使用同一帳號。若 Google 網頁右上角顯示不同帳號，請在 Google 網頁切換。</p>
-      <a href="/login" class="btn" style="margin-top:10px;">驗證 Google 帳號</a>
-      {% endif %}
+      <p class="account-warning"><strong>⚠ 注意</strong><br>登入及開啟 Google 建表頁時，請使用同一個帳號。若 Google 網頁右上角顯示不同帳號，請在 Google 網頁切換。</p>
+      <a href="/login" class="btn" style="margin-top:10px;">使用 Google 帳號登入</a>
       <div class="feedback-actions" style="justify-content:center; margin-top:16px;">
         <button type="button" class="btn btn-outline" onclick="document.getElementById('helpDialog').showModal()">使用說明</button>
         <button type="button" class="btn btn-outline" onclick="document.getElementById('updatesDialog').showModal()">更新修復</button>
@@ -407,6 +400,14 @@
     <button type="button" class="btn" id="messageConfirm" onclick="byId('messageDialog').close('confirm')">確定</button>
     <button type="button" class="btn btn-outline" id="messageCancel" onclick="byId('messageDialog').close('cancel')">取消</button>
   </div>
+</dialog>
+
+<dialog id="mobileLayoutDialog" aria-labelledby="mobileLayoutTitle">
+  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+  <h2 id="mobileLayoutTitle">切換手機版畫面</h2>
+  <p>偵測到你可能使用手機，但畫面可能以電腦版顯示，文字會比較小。</p>
+  <p>請開啟瀏覽器的選單（通常是右上角 ⋮），取消勾選「電腦版網站」或「桌面版網站」，再重新整理。不同瀏覽器的名稱可能不同。</p>
+  <button type="button" class="btn" onclick="document.getElementById('mobileLayoutDialog').close()">知道了</button>
 </dialog>
 
 <script>
@@ -982,8 +983,9 @@ function renderProgress(data) {
       '請使用登入網站的同一個 Google 帳號。若 Google 授權頁顯示不同帳號，請先切換。';
     const help = document.getElementById('authorizationAccountHelp');
     const wasOpen = help?.open && help.dataset?.runId === data.runId;
-    box.innerHTML = `<div class="alert"><strong>第 3 步：開啟 Google 建表頁</strong><br>
-      <span class="account-warning" style="display:block; text-align:left;"><strong>⚠ 注意</strong><br>${account}</span><br>${escapeHtml(p.message)}<br><br>
+    box.innerHTML = `<div class="alert authorization-alert"><strong>第 3 步：開啟 Google 建表頁</strong>
+      <p class="account-warning"><strong>⚠ 注意</strong><br>${account}</p><p>${escapeHtml(p.message)}</p>
+      <p class="authorization-notice">Google 可能顯示「未經驗證」。此專案尚未通過 Google 驗證，請先核對名稱與權限再決定是否允許。Drive 與試算表權限可存取、修改及刪除帳號中的檔案，用於建立與管理表格；寄信權限用於傳送邀請，自動執行權限用於送出回寫及排程。實際要求以 Google 畫面為準。</p>
       <a href="${escapeHtml(p.launchUrl)}" target="_blank" rel="noopener" class="btn">前往 Google 完成建表授權</a>
       <details id="authorizationAccountHelp" data-run-id="${escapeHtml(data.runId)}"${wasOpen ? ' open' : ''}>
         <summary>遇到帳號問題？</summary>
@@ -1086,14 +1088,14 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
   <h2 id="helpTitle">使用說明</h2>
   <p><strong>全程請使用同一個 Google 帳號。</strong> 請使用已獲准試用的信箱登入；如果無法登入，請將你的 Google 信箱告訴織格管理者。試算表會建立在這個帳號的 Google 雲端硬碟。</p>
   <ol>
-    <li><strong>驗證帳號。</strong> 在首頁點「驗證 Google 帳號」，選擇已加入名單的帳號。</li>
-    <li><strong>授權建表。</strong> 核對畫面上的信箱，再點「繼續授權建表」。如果 Google 顯示其他帳號，先切換回已驗證的帳號。</li>
+    <li><strong>驗證帳號。</strong> 在首頁點「使用 Google 帳號登入」，選擇要使用的帳號並完成 Google 授權。</li>
+    <li><strong>授權建表。</strong> 開啟 Google 建表頁時，請使用登入織格時的同一個帳號。</li>
     <li><strong>開啟 Google 建表頁。</strong> 登入後點「新增任務」，選擇模式、描述需求，確認方案、設定和檔名後開始部署。部署完成後，點「前往 Google 完成建表授權」，仍用同一個帳號。建表完成後可開啟總表和該任務的使用說明。</li>
   </ol>
   <details>
     <summary>常見錯誤 QA</summary>
     <ul>
-      <li><strong>登入已失效或連結已使用。</strong> 回到織格首頁，在同一個瀏覽器重新點「驗證 Google 帳號」。</li>
+      <li><strong>登入已失效或連結已使用。</strong> 回到織格首頁，在同一個瀏覽器重新點「使用 Google 帳號登入」。</li>
       <li><strong>帳號不符或 Google 顯示需要存取權。</strong> 核對織格顯示的信箱，切換回該帳號後重試原步驟。若已選對帳號仍被拒絕，請將登入用的 Google 信箱和畫面訊息告訴織格管理者。</li>
       <li><strong>已進工作區，按傳送卻被要求登入。</strong> 先複製尚未送出的文字，再重新整理、登入並貼回。</li>
       <li><strong>用了一段時間後無法建表。</strong> 測試模式的 Google 建表授權約七天到期。可從左下角帳號選單登出，再用原帳號重新登入並完成建表授權。</li>
@@ -1107,14 +1109,19 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
 <dialog id="updatesDialog" aria-labelledby="updatesTitle">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
   <h2 id="updatesTitle">更新修復</h2>
-  <h3>本次更新</h3>
+  <h3>版本 2026.11.27.1</h3>
+  <ul>
+    <li>登入時一次選擇 Google 帳號並授權，移除織格自己的試用名單檢查。</li>
+    <li>新增 Google 建表授權的權限說明；新建的 Apps Script 專案名稱改為「織格 WeaveSheet」。</li>
+    <li>新建單表專案不再要求寄信權限。</li>
+    <li>方案頁捲動時保留標題，手機可能顯示電腦版時提示切換方式。</li>
+  </ul>
+  <h3>先前更新</h3>
   <ul>
     <li>調整窄螢幕版面，可切換討論與方案建表，並展開或收起任務側欄。</li>
     <li>送出訊息後立即顯示內容及思考提示，方便確認系統正在處理。</li>
     <li>重新整理建表後的使用說明，依寄送邀請、填寫和查看結果的順序介紹操作。</li>
-    <li>新建的 Apps Script 專案使用建表時確認的檔名。</li>
   </ul>
-  <h3>先前更新</h3>
   <ul>
     <li>改善 Google 登入流程，讓不同登入分頁的驗證狀態分開處理。</li>
     <li>加強帳號一致性檢查與錯誤提示，協助切換回建表帳號。</li>
@@ -1125,6 +1132,13 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
   </div>
 </dialog>
 <script>
+(() => {
+  const mobile = navigator.userAgentData?.mobile === true || /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent);
+  const narrowTouchScreen = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600;
+  if ((mobile || narrowTouchScreen) && window.innerWidth > 980) {
+    document.getElementById('mobileLayoutDialog').showModal();
+  }
+})();
 document.addEventListener('click', event => {
   const control = event.target.closest('button, .btn, .task-name, .task-rename');
   if (!control || control.disabled || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;

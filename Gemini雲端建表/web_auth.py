@@ -67,14 +67,14 @@ def _build_flow(redirect_uri: str, state: str = None, *, scopes: list[str]) -> F
 
 
 def get_google_login_url(redirect_uri: str, *, verified_user: dict | None = None) -> tuple[str, str, str | None]:
-    scopes = WEB_SCOPES if verified_user else IDENTITY_SCOPES
+    scopes = WEB_SCOPES
     flow = _build_flow(redirect_uri, scopes=scopes)
     if verified_user:
         auth_url, state = flow.authorization_url(
             access_type="offline", prompt="consent", login_hint=verified_user["user_id"],
         )
     else:
-        auth_url, state = flow.authorization_url(access_type="online", prompt="select_account")
+        auth_url, state = flow.authorization_url(access_type="offline", prompt="consent select_account")
     return auth_url, state, getattr(flow, "code_verifier", None)
 
 
@@ -95,7 +95,7 @@ def complete_google_login(
     *,
     verified_user: dict | None = None,
 ) -> dict:
-    scopes = WEB_SCOPES if verified_user else IDENTITY_SCOPES
+    scopes = WEB_SCOPES
     flow = _build_flow(redirect_uri, state=state, scopes=scopes)
 
     if code_verifier:
@@ -113,11 +113,8 @@ def complete_google_login(
     if verified_user:
         if user_id != verified_user["user_id"] or email != verified_user["email"]:
             raise GoogleAccountMismatch()
-    if not is_allowed_email(email):
-        raise WebsiteAccessDenied()
-    if verified_user:
-        TOKEN_DIR.mkdir(parents=True, exist_ok=True)
-        (TOKEN_DIR / f"{user_id}.json").write_text(creds.to_json(), encoding="utf-8")
+    TOKEN_DIR.mkdir(parents=True, exist_ok=True)
+    (TOKEN_DIR / f"{user_id}.json").write_text(creds.to_json(), encoding="utf-8")
 
     return {
         "user_id": user_id,

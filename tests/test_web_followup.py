@@ -24,84 +24,18 @@ from oauth_sessions import OAuthSessions
 
 
 class WebFollowupTests(unittest.TestCase):
-    def test_mismatched_second_account_can_retry_even_if_not_allowlisted(self):
+    def test_single_google_authorization_signs_in_and_saves_credentials(self):
         client = app.test_client()
         base = "https://localhost"
-        expected = {"user_id": "accountA", "email": "owner@example.invalid"}
         with client.session_transaction(base_url=base) as session:
             session["oauth_browser_id"] = "browser"
-            session["verified_user"] = expected
-        self.oauth_sessions.save("state", "browser", redirect_uri=base + "/auth/callback",
-                                 code_verifier=None, verified_user=expected)
-        with patch.object(web_auth, "_build_flow") as flow, \
-                patch.object(web_auth, "_google_profile", return_value={
-                    "sub": "accountB", "email": "other@example.invalid", "email_verified": True,
-                }):
-            response = client.get("/auth/callback?state=state&code=test", base_url=base)
-        self.assertEqual(response.status_code, 403)
-        html = response.get_data(as_text=True)
-        self.assertIn("建表授權使用了不同的 Google 帳號", html)
-        self.assertIn("owner@example.invalid", html)
-        self.assertIn("繼續授權建表", html)
+        self.oauth_sessions.save("state", "browser", redirect_uri=base + "/auth/callback", code_verifier=None, verified_user=None)
+        with patch.object(web_auth, "TOKEN_DIR", self.outputs / "tokens"), patch.object(web_auth, "_build_flow") as flow, patch.object(web_auth, "_google_profile", return_value={"sub": "accountA", "email": "new@example.invalid", "email_verified": True}):
+            flow.return_value.credentials.to_json.return_value = "{}"
+            self.assertEqual(client.get("/auth/callback?state=state&code=test", base_url=base).status_code, 302)
+            self.assertTrue((self.outputs / "tokens" / "accountA.json").exists())
         with client.session_transaction(base_url=base) as session:
-            self.assertEqual(session["verified_user"], expected)
-            self.assertNotIn("user", session)
-
-    def test_allowlist_removal_blocks_existing_session(self):
-        client = app.test_client()
-        base = "https://localhost"
-        with client.session_transaction(base_url=base) as session:
-            session["user"] = {"user_id": "accountA", "email": " OWNER@example.invalid "}
-        self.assertEqual(client.get("/api/tasks", base_url=base).status_code, 200)
-        self.allowlist.unlink()
-        self.assertEqual(client.post("/api/tasks", base_url=base, json={}).status_code, 401)
-        with client.session_transaction(base_url=base) as session:
-            self.assertNotIn("user", session)
-
-    def test_google_login_requires_matching_identity_before_saving_credentials(self):
-        client = app.test_client()
-        base = "https://localhost"
-        token_dir = self.outputs / "tokens"
-        for build, user_id, email, verified, status in (
-            (False, "accountA", "other@example.invalid", True, 403),
-            (False, "accountA", "owner@example.invalid", False, 403),
-            (False, "accountA", "OWNER@example.invalid", True, 302),
-            (True, "accountB", "test@example.invalid", True, 403),
-            (True, "accountA", "owner@example.invalid", True, 302),
-        ):
-            with self.subTest(build=build, email=email, verified=verified):
-                expected = {"user_id": "accountA", "email": "owner@example.invalid"} if build else None
-                with client.session_transaction(base_url=base) as session:
-                    session["oauth_browser_id"] = "browser"
-                    if build:
-                        session["verified_user"] = expected
-                self.oauth_sessions.save("test-state", "browser", redirect_uri=base + "/auth/callback",
-                                         code_verifier=None, verified_user=expected)
-                with patch.object(web_auth, "TOKEN_DIR", token_dir), \
-                        patch.object(web_auth, "_build_flow") as build_flow, \
-                        patch.object(web_auth, "_google_profile", return_value={
-                            "sub": user_id, "email": email, "email_verified": verified,
-                        }):
-                    build_flow.return_value.credentials.to_json.return_value = "{}"
-                    response = client.get("/auth/callback?code=test&state=test-state", base_url=base)
-                self.assertEqual(response.status_code, status)
-                self.assertEqual(token_dir.exists(), build and status == 302)
-                with client.session_transaction(base_url=base) as session:
-                    self.assertEqual("user" in session, build and status == 302)
-                if not build and status == 302:
-                    self.assertEqual(client.get("/api/tasks", base_url=base).status_code, 401)
-                    self.assertIn("繼續授權建表", client.get("/", base_url=base).get_data(as_text=True))
-        with patch("app.get_google_login_url") as google_url:
-            client = app.test_client()
-            self.assertEqual(client.post("/login/authorize", base_url=base).status_code, 400)
-            google_url.assert_not_called()
-
-            with client.session_transaction(base_url=base) as session:
-                session["verified_user"] = {"user_id": "accountA", "email": "removed@example.invalid"}
-            response = client.post("/login/authorize", base_url=base)
-            self.assertEqual(response.status_code, 403)
-            self.assertIn("尚未開放試用", response.get_data(as_text=True))
-            google_url.assert_not_called()
+            self.assertEqual(session["user"]["email"], "new@example.invalid")
 
     def test_parallel_login_survives_restart_and_rejects_replay(self):
         base = "https://localhost"
@@ -189,8 +123,8 @@ class WebFollowupTests(unittest.TestCase):
         flow.authorization_url.return_value = ("https://accounts.google.com/test", "state")
         with patch.object(web_auth, "_build_flow", return_value=flow) as build_flow:
             web_auth.get_google_login_url("https://localhost/auth/callback")
-            self.assertEqual(build_flow.call_args.kwargs["scopes"], web_auth.IDENTITY_SCOPES)
-            self.assertEqual(flow.authorization_url.call_args.kwargs["prompt"], "select_account")
+            self.assertEqual(build_flow.call_args.kwargs["scopes"], web_auth.WEB_SCOPES)
+            self.assertEqual(flow.authorization_url.call_args.kwargs["prompt"], "consent select_account")
             web_auth.get_google_login_url(
                 "https://localhost/auth/callback", verified_user={"user_id": "accountA"},
             )

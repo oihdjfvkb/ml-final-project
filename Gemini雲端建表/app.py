@@ -45,11 +45,7 @@ def require_https():
 
 
 def current_user():
-    user = session.get("user")
-    if user and not is_allowed_email(user.get("email")):
-        session.pop("user", None)
-        return None
-    return user
+    return session.get("user")
 
 
 @app.route("/")
@@ -93,29 +89,6 @@ def start_google_flow(redirect_uri, *, verified_user=None):
     return redirect(auth_url)
 
 
-@app.post("/login/authorize")
-def authorize_build():
-    verified_user = session.get("verified_user")
-    if not verified_user:
-        return render_template(
-            "index.html", user=None,
-            login_error="第一步的帳號驗證已失效，請重新點「驗證 Google 帳號」。",
-        ), 400
-    if not is_allowed_email(verified_user["email"]):
-        session.pop("verified_user", None)
-        session.pop("user", None)
-        return render_template(
-            "index.html", user=None,
-            login_error="這個 Google 帳號尚未開放試用。請更換帳號，或將你的 Google 信箱告訴織格管理者。",
-        ), 403
-    if request.form.get("account") != verified_user["user_id"]:
-        return render_template(
-            "index.html", user=None, verified_user=verified_user,
-            login_error="目前已驗證的帳號已變更。請核對下方信箱後，再繼續授權建表。",
-        ), 400
-    return start_google_flow(url_for("auth_callback", _external=True), verified_user=verified_user)
-
-
 @app.route("/auth/callback")
 def auth_callback():
     if not request.args:
@@ -128,7 +101,7 @@ def auth_callback():
     if attempt is None:
         return render_template(
             "index.html", user=None,
-            login_error="這次登入已失效或已使用。請在同一個瀏覽器回到首頁，重新點「驗證 Google 帳號」。",
+            login_error="這次登入已失效或已使用。請在同一個瀏覽器回到首頁，重新點「使用 Google 帳號登入」。",
         ), 400
     verified_user = attempt["verified_user"]
     if verified_user and session.get("verified_user") != verified_user:
@@ -164,12 +137,8 @@ def auth_callback():
             "index.html", user=None,
             login_error="無法確認這個 Google 帳號是否已獲准試用。請更換帳號，或將你的 Google 信箱告訴織格管理者。",
         ), 403
-    if verified_user:
-        app.config["OAUTH_SESSIONS"].discard_browser(browser_id)
-        session.pop("oauth_browser_id", None)
-        session["user"] = user_info
-    else:
-        session["verified_user"] = user_info
+    session.pop("verified_user", None)
+    session["user"] = user_info
     return redirect(url_for("index"))
 
 
