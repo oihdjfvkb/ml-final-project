@@ -23,8 +23,7 @@ function resumeGeneratedJob_(key, config) {
       const book = SpreadsheetApp.openById(job.masterId);
       book.rename(config.title);
       const sheet = book.getSheetByName('資料') || book.getSheets()[0].setName('資料');
-      writeTable_(sheet, config.columns, plan.rows, config.mode);
-      writeGeneratedStatistics_(book, plan);
+      writeMasterTable_(book, sheet, plan);
       SpreadsheetApp.flush();
       progress.masterReady = true;
       progress.masterUrl = book.getUrl();
@@ -54,6 +53,7 @@ function resumeGeneratedJob_(key, config) {
         const name = category ? '類別 ' + (tabIndex + 1) + ' ' + label.replace(/[\x00-\x1F\[\]:*?/\\]/g, ' ').slice(0, 70) : '資料';
         const sheet = book.getSheetByName(name) || (tabIndex === 0 ? book.getSheets()[0].setName(name) : book.insertSheet(name));
         writeTable_(sheet, config.columns, tabRows, config.mode);
+        writeTimeColumns_(sheet, config.columns, 2, tabRows.length);
         const editable = config.workflow.editColumns.map(id => sheet.getRange(2, plan.byId.get(id) + 1, tabRows.length));
         privateSheetProtection_(sheet, owner, accessState_(config.workflow, {}, 'edit') === 'open' ? editable : []);
         tabs.push({id: sheet.getSheetId(), rows: tabRows.length});
@@ -82,8 +82,4 @@ function findOrCreateGeneratedBook_(name) {
   const file = files.next();
   requireThat_(!files.hasNext(), '同一初始化工作找到多份候選表格，請核對 Drive');
   return SpreadsheetApp.openById(file.getId());
-}
-
-function writeGeneratedStatistics_(book, plan) {
-  writeStatistics_(book, plan);
 }

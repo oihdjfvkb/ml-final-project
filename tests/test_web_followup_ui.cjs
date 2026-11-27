@@ -39,6 +39,7 @@ function harness() {
   const calls = [];
   const confirms = [];
   const alerts = [];
+  const timers = [];
   const state = {nextReply: null, nextRevision: null, nextTasks: [], nextName: '', accept: false};
   const context = vm.createContext({
     document: {getElementById: get, createElement: () => new Element()},
@@ -56,6 +57,7 @@ function harness() {
     confirm: message => { confirms.push(message); return state.accept; },
     alert: message => alerts.push(message),
     setInterval: () => 1, clearInterval: () => {},
+    setTimeout: callback => { timers.push(callback); return timers.length; },
   });
   vm.runInContext(script, context);
   context.showMessage = async (message, options = {}) => {
@@ -63,7 +65,7 @@ function harness() {
     alerts.push(message);
     return true;
   };
-  return {get, calls, confirms, alerts, state, run: source => vm.runInContext(source, context)};
+  return {get, calls, confirms, alerts, state, flushTimers: () => { while (timers.length) timers.shift()(); }, run: source => vm.runInContext(source, context)};
 }
 
 const draft = {
@@ -78,6 +80,27 @@ const completed = {
 };
 
 async function main() {
+  const decisions = harness();
+  const inputDraft = {...draft, draft: {plan:'記帳', questions:['類別如何填寫？'], suggestions:['加入結餘'], reminders:['金額請填數字'], questionChoices:[{question:'類別如何填寫？', options:['下拉選單','自由輸入']}]}};
+  decisions.run(`renderState(${JSON.stringify(inputDraft)})`);
+  assert.equal(decisions.get('decisionDialog').hidden, false);
+  assert.match(decisions.get('chatLog').innerHTML, /類別如何填寫/);
+  assert.match(decisions.get('chatLog').innerHTML, /金額請填數字/);
+  decisions.state.nextReply = {...inputDraft, userTurns:['建立成績表','回答'], draft: {...inputDraft.draft, questions:[], suggestions:[]}};
+  await decisions.run("submitDecision('下拉選單')");
+  assert.equal(decisions.calls.filter(call => call.url.endsWith('/reply')).length, 0);
+  assert.match(decisions.get('decisionQuestion').textContent, /加入結餘/);
+  await decisions.run("submitDecision('不採用，維持目前方案')");
+  assert.equal(decisions.get('decisionDialog').hidden, true);
+  decisions.run('openDecisions(); moveDecision(-1)');
+  assert.match(decisions.get('decisionQuestion').textContent, /目前回答：下拉選單/);
+  await decisions.run("submitDecision('自由輸入')");
+  await decisions.run('replyTask()');
+  const sent = decisions.calls.find(call => call.url.endsWith('/reply')).body.message;
+  assert.match(sent, /自由輸入/);
+  assert.match(sent, /不採用/);
+  assert.equal(decisions.get('decisionExpand').hidden, true);
+  assert.equal(decisions.get('decisionDialog').hidden, true);
   const guideTest = harness();
   guideTest.run(`renderState(${JSON.stringify({...completed, completion: {...completed.completion,
     guideUrl: 'https://drive.google.com/file/d/test/view', guideText: '不應直接顯示的完整說明',
@@ -341,3 +364,4 @@ async function main() {
   console.log('PASS: draft/running/authorization/completed states, post-build question, escaped answer, declined revision, explicit revision, confirmed revision suggestion, Apps Script completion page');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });
+

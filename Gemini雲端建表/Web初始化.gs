@@ -216,7 +216,12 @@ function buildUsageGuide_(result) {
       '顯示「寄送狀態待核對」：先查寄件紀錄，確認是否已寄出，避免重複寄送。\n' +
       '重新開啟寄送頁時，已寄出及寄送狀態待核對的邀請會略過。本說明下方會保留實際收件者、主旨、內文與寄送結果。');
   } else if ((job.config.statistics || []).length) {
-    instructions.push('查看統計\n開啟總表「統計」分頁，查看本次方案設定的統計結果。');
+    instructions.push('查看統計\n' + (job.config.statisticsPlacement === 'top'
+      ? '統計結果在「資料」分頁上方，請在下方明細區填寫。'
+      : '開啟總表「統計」分頁，查看本次方案設定的統計結果。'));
+  }
+  if (job.config.inputBlocks?.length) {
+    instructions.push('新增明細\n在「資料」分頁上方的輸入區填寫，勾選送出並等待成功提示。');
   }
   instructions.push('有問題，或想修改這份表？\n' +
     '操作不清楚：回到建表助手，在原任務對話中輸入問題並傳送。\n' +
@@ -360,6 +365,12 @@ function trashRevisionFiles(confirmedIds) {
       }
       store.deleteProperty(ASSIGNEE_JOB);
     }
+    const masterId = files[0].getId();
+    for (const trigger of ScriptApp.getProjectTriggers()) {
+      if (['sortTableOnEdit_', 'submitInputBlockOnEdit_'].includes(trigger.getHandlerFunction()) &&
+          trigger.getTriggerSourceId() === masterId) ScriptApp.deleteTrigger(trigger);
+    }
+    for (const prefix of ['autoSort:', 'inputBlocks:', 'inputPending:']) store.deleteProperty(prefix + masterId);
     for (const file of files) if (!file.isTrashed()) file.setTrashed(true);
     return files.length;
   });

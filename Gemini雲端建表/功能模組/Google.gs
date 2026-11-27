@@ -30,33 +30,24 @@ function literalCell_(value) {
   return typeof value === 'string' && /^[\s]*[=+\-@']/.test(value) ? "'" + value : value;
 }
 
-function writeTable_(sheet, columns, rows, mode) {
+function writeTable_(sheet, columns, rows, mode, headerRow = 1) {
+  const firstDataRow = headerRow + 1;
   if (columns.length > sheet.getMaxColumns()) {
     sheet.insertColumnsAfter(sheet.getMaxColumns(), columns.length - sheet.getMaxColumns());
   }
-  if (rows.length + 1 > sheet.getMaxRows()) {
-    sheet.insertRowsAfter(sheet.getMaxRows(), rows.length + 1 - sheet.getMaxRows());
+  const requiredRows = headerRow + Math.max(1, rows.length);
+  if (requiredRows > sheet.getMaxRows()) {
+    sheet.insertRowsAfter(sheet.getMaxRows(), requiredRows - sheet.getMaxRows());
   }
-  const header = sheet.getRange(1, 1, 1, columns.length);
+  const header = sheet.getRange(headerRow, 1, 1, columns.length);
   header.setValues([columns.map(c => literalCell_(c.label))]).setFontWeight('bold').setBackground('#DCE9F5');
-  if (rows.length) sheet.getRange(2, 1, rows.length, columns.length).setValues(rows.map(row => row.map(literalCell_)));
+  if (rows.length) sheet.getRange(firstDataRow, 1, rows.length, columns.length).setValues(rows.map(row => row.map(literalCell_)));
   columns.forEach((column, index) => {
-    let rule = SpreadsheetApp.newDataValidation().setAllowInvalid(false);
-    if (column.options) {
-      rule = rule.requireValueInList(column.options, true);
-    } else if (column.integer) {
-      const cell = columnLetter_(index) + '2';
-      rule = rule.requireFormulaSatisfied('=OR(ISBLANK(' + cell + '),IF(ISNUMBER(' + cell + '),AND(' +
-        cell + '=INT(' + cell + '),' + cell + '>=' + column.integer[0] + ',' +
-        cell + '<=' + column.integer[1] + '),FALSE))');
-    } else {
-      return;
-    }
     const scope = column.dropdownRows || (mode === 'quick' ? 'sheet' : 'data');
-    const rowCount = column.options && scope === 'data' ? rows.length : sheet.getMaxRows() - 1;
-    if (rowCount > 0) sheet.getRange(2, index + 1, rowCount).setDataValidation(rule.build());
+    const rowCount = column.options && scope === 'data' ? rows.length : sheet.getMaxRows() - headerRow;
+    applyColumnValidation_(sheet, column, index, firstDataRow, rowCount);
   });
-  sheet.setFrozenRows(1);
+  sheet.setFrozenRows(headerRow === 1 ? 1 : 0);
   const width = columns.map(column => {
     if (column.options) {
       const longestOption = Math.max(...column.options.map(option => estimatedTextWidth_(option, 640)));
@@ -72,7 +63,27 @@ function writeTable_(sheet, columns, rows, mode) {
   }
   width.forEach((pixels, index) => sheet.setColumnWidth(index + 1, pixels));
   header.setWrap(true);
-  if (rows.length) sheet.getRange(2, 1, rows.length, columns.length).setWrap(true);
+  if (rows.length) sheet.getRange(firstDataRow, 1, rows.length, columns.length).setWrap(true);
+}
+
+function applyColumnValidation_(sheet, column, index, startRow, rowCount) {
+  if (rowCount < 1) return;
+  let rule = SpreadsheetApp.newDataValidation().setAllowInvalid(false);
+  if (column.options) {
+    rule = rule.requireValueInList(column.options, true);
+  } else if (column.date) {
+    rule = rule.requireDate();
+  } else if (column.integer) {
+    const cell = columnLetter_(index) + startRow;
+    rule = rule.requireFormulaSatisfied('=OR(ISBLANK(' + cell + '),IF(ISNUMBER(' + cell + '),AND(' +
+      cell + '=INT(' + cell + '),' + cell + '>=' + column.integer[0] + ',' +
+      cell + '<=' + column.integer[1] + '),FALSE))');
+  } else {
+    return;
+  }
+  const range = sheet.getRange(startRow, index + 1, rowCount);
+  if (column.date) range.setNumberFormat('yyyy-mm-dd');
+  range.setDataValidation(rule.build());
 }
 
 function estimatedTextWidth_(value, limit = 320) {
@@ -95,20 +106,37 @@ function sizeTextColumns_(sheet, rows, minimumWidths) {
   sheet.getRange(1, 1, rows.length, minimumWidths.length).setWrap(true);
 }
 
-function writeStatistics_(spreadsheet, plan) {
-  const rows = statisticsPlan_(plan);
+function writeStatistics_(spreadsheet, plan, targetSheet, firstDataRow = 2) {
+  const rows = statisticsPlan_(plan, firstDataRow);
   if (!rows.length) return;
-  const sheet = spreadsheet.getSheetByName('統計') || spreadsheet.insertSheet('統計');
+  const sheet = targetSheet || spreadsheet.getSheetByName('統計') || spreadsheet.insertSheet('統計');
+  if (sheet.getMaxColumns() < 3) sheet.insertColumnsAfter(sheet.getMaxColumns(), 3 - sheet.getMaxColumns());
   sheet.getRange(1, 1, 1, 3).setValues([['項目', '分組', '結果']]).setFontWeight('bold');
   if (rows.length + 1 > sheet.getMaxRows()) {
     sheet.insertRowsAfter(sheet.getMaxRows(), rows.length + 1 - sheet.getMaxRows());
   }
   sheet.getRange(2, 1, rows.length, 2).setValues(rows.map(row => row.slice(0, 2).map(literalCell_)));
   sheet.getRange(2, 3, rows.length, 1).setFormulas(rows.map(row => [row[2]]));
+  if (targetSheet) {
+    sheet.getRange(1, 1, rows.length + 1, 3).setWrap(true);
+    return;
+  }
   sheet.setFrozenRows(1);
   // The formula result can change after the table has been created.
   const displayRows = [['項目', '分組', '結果'], ...rows.map(([label, group]) => [label, group, '尚無資料'])];
   sizeTextColumns_(sheet, displayRows, [145, 96, 120]);
+}
+
+function writeMasterTable_(book, sheet, plan) {
+  const config = plan.config;
+  const statisticsCount = config.statisticsPlacement === 'top' ? statisticsPlan_(plan).length : 0;
+  const inputStart = statisticsCount ? statisticsCount + 3 : 1;
+  const headerRow = inputStart + 4 * (config.inputBlocks?.length || 0);
+  writeTable_(sheet, config.columns, plan.rows, config.mode, headerRow);
+  writeStatistics_(book, plan, statisticsCount ? sheet : undefined, headerRow + 1);
+  if (config.columns.some(column => column.timeFrom)) writeTimeColumns_(sheet, config.columns, headerRow + 1, config.mode === 'quick' ? undefined : plan.rows.length);
+  if (config.autoSort) installAutoSort_(book, sheet, config, headerRow + 1);
+  if (config.inputBlocks?.length) writeInputBlocks_(book, sheet, config, inputStart, headerRow + 1);
 }
 
 function privateSheetProtection_(sheet, owner, openRanges) {
@@ -192,8 +220,7 @@ function createFromJson(jsonText) {
     const master = SpreadsheetApp.create(config.title);
     job.masterId = master.getId();
     saveJson_(jobKey_(jobId), job);
-    writeTable_(master.getSheets()[0].setName('資料'), config.columns, plan.rows, config.mode);
-    writeStatistics_(master, plan);
+    writeMasterTable_(master, master.getSheets()[0].setName('資料'), plan);
     let index = 0;
     for (const [assignee, assignedRows] of plan.groups) {
       const child = SpreadsheetApp.create(config.title + '－分表 ' + (index + 1));
@@ -211,6 +238,7 @@ function createFromJson(jsonText) {
         const name = category ? '類別 ' + (++tabIndex) + ' ' + label.replace(/[\x00-\x1F\[\]:*?/\\]/g, ' ').slice(0, 70) : '資料';
         const sheet = group.tabs.length ? child.insertSheet(name) : child.getSheets()[0].setName(name);
         writeTable_(sheet, config.columns, rows, config.mode);
+        writeTimeColumns_(sheet, config.columns, 2, rows.length);
         const editable = config.workflow.editColumns.map(id => sheet.getRange(2, plan.byId.get(id) + 1, rows.length));
         privateSheetProtection_(sheet, owner, accessState_(config.workflow, group, 'edit') === 'open' ? editable : []);
         group.tabs.push({id: sheet.getSheetId(), rows: rows.length});
@@ -413,8 +441,10 @@ function readGroup_(config, sheets, {allowEditableFormulas = false} = {}) {
     requireThat_(headers.every((value, index) => value === config.columns[index].label), '分表欄位已變更');
     const range = tab.sheet.getRange(2, 1, tab.rows, config.columns.length);
     const formulas = range.getFormulas();
-    requireThat_(formulas.every(row => row.every((value, index) =>
-      value === '' || editable.has(config.columns[index].id))), '填寫區請使用純值，不能包含公式');
+    requireThat_(formulas.every((row, rowIndex) => row.every((value, index) =>
+      value === '' ? !config.columns[index].timeFrom : (config.columns[index].timeFrom ?
+        value === timeFormula_(config.columns, config.columns[index].timeFrom, rowIndex + 2) :
+        editable.has(config.columns[index].id)))), '填寫區的公式遭修改或含不允許的公式');
     return range.getValues();
   });
 }

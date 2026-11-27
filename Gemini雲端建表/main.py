@@ -25,7 +25,9 @@ sys.path.insert(0, str(STANDARD))
 
 from cloud import GoogleAPIError, credentials, provision_project, publish
 from keyword_descriptions import describe_keywords
-from keywords import ACCESS_WINDOW_SCHEMA, INVITATION_OVERRIDES, KEYWORD_TABLE, submission_permissions
+from keywords import (ACCESS_WINDOW_SCHEMA, INVITATION_OVERRIDES, KEYWORD_TABLE,
+                      SINGLE_TABLE_FEATURES, STATISTIC_DESCRIPTIONS,
+                      STATISTICS_DESCRIPTION, submission_permissions)
 from pipeline import build_project, validate_project
 
 
@@ -90,36 +92,51 @@ WORKFLOW_KNOWLEDGE = (
     "多人同時通知可建議批次寄送；分時通知可逐封確認。"
     "每項可選建議要說清楚適用條件和能省掉哪一步，且不得重複使用者已要求的功能。"
 )
-STATISTICS_GUIDANCE = (
-    "可統計資料筆數、數值欄平均、剩餘名額及固定總名額。筆數、平均、剩餘名額都可依一個欄位分組，"
-    "並加上多個必須同時成立的等值條件。分組列取自建表時已載入的非空白分類值。固定總名額獨立顯示，不做分組或篩選。"
-    "count 計算資料列筆數，不支援計算不重複的人數或分表數；若無篩選及分組，使用第一欄的非空白筆數。"
-    "原需求沒有固定欄位順序時，應將每筆都有值的欄位排在第一欄。"
-    "若要統計某欄空白的資料，可建議用分組或其他條件排除未使用的空白列。"
-    "是否分組、篩選哪些值及用哪個欄位算平均，皆依使用者需求。例子和建議經確認後才加入方案。"
+COMPOSITION_GUIDANCE = (
+    "先把目標拆成輸入資料、條件、計算、版面與流程，再組合實際支援的能力。"
+    "即使使用者未指定模組名稱或完整公式，也應推導明確目標所需的中間統計。"
+    "例如比較兩組數量或金額，可分別套不同條件得到兩個結果，再相減；這個組合不限用途。"
+    "若有額外且可實作的組合，可放在 suggestions 供選用，不自動採用；手動操作說明只放 reminders。"
+    "不要把加總當作淨額或聲稱能同步外部帳戶。確認前說清楚計算來源、條件與輸出位置。"
+    "時間需求可組合時段下拉、時與分的整數輸入，再選用 timeFrom 計算時間文字。"
+    "時段使用上午/中午/下午/晚上等使用者要的名稱，先說明 0 或 12 小時偏移的含義，語意不明時追問；12 小時制的時限 1~12，24 小時制為 0~23，分為 0~59。"
+    "這是表格記錄時間，並非每日重複的開放或截止排程。"
 )
+
+
+def composition_guide(mode):
+    sections = [COMPOSITION_GUIDANCE, STATISTICS_DESCRIPTION]
+    sections.extend(f"{name}：{detail}" for name, detail in STATISTIC_DESCRIPTIONS.items())
+    if mode in {"quick", "sync"}:
+        sections.append("以下模組僅適用最終採用單表時。")
+        sections.extend(f"{name}：{detail}" for name, detail in SINGLE_TABLE_FEATURES.items())
+    return "\n".join(sections)
+
+
 PLANNER = (
     "你是 Google 試算表需求助手。以繁體中文在 plan 寫出具體方案，包含使用者已提供的欄位、"
     "資料、統計和工作流程。只設定完成明確要求所需的功能，不增加資料、選項或業務規則。"
     "缺少影響資料正確性、權限或流程的資訊才在 questions 問；不要重複已回答的問題。"
+    "questions 的每題可在 questionChoices 提供同字句的 question 及 2 至 4 個互斥 options；使用者也能自行輸入。選項不得當成已接受的需求。"
     "若必要功能超出目前模式或本系統能力，在 unsupported 列出並說明原因。"
     "若有適合的其他模式或可行替代方案，在 suggestions 提出；替代方案限目前模式支援的功能或人工操作。"
-    "使用者接受前不可寫成已採用。不可推薦尚未支援的自動功能，例如條件式格式、資料庫、表單前端。"
+    "使用者接受前不可寫成已採用。不可推薦尚未支援的自動功能，例如條件式格式、資料庫、獨立網站表單。"
     "描述限制時以「目前這套系統不支援」為準，勿斷言 Google 試算表或其他工具無法做到。"
     "使用者最新原話優先，舊方案僅供參考。一般文字欄位維持自由輸入，身分不等於身分證字號。"
     "像『要不要參加』只描述要記錄的資料。如果沒有指定選項及是否要下拉，可推薦一組選項但須在 questions 詢問是否採用，"
     "或明確規劃保留文字輸入；不可把未確認選項寫成已確定的下拉。"
     "下拉選單可指定整欄（含目前空白列）或僅套用已載入的資料列；未指定時單表預設整欄，分表模式預設已載入列。"
     "整數範圍可含上下限，例如成績 0 到 100。是否必填須另行確認；分表模式可在正式送出時檢查指定欄位必填。"
-    "平台固定為 Google 試算表，不詢問要用何種資料庫；表單前端、滿額拒絕及候補遞補不支援。"
+    "平台固定為 Google 試算表，不詢問要用何種資料庫；獨立網站表單、滿額拒絕及候補遞補不支援。"
     "每個任務最多 40 個資料欄位、300 筆初始資料及 30 個統計設定。"
-    "在 plan 說明每項統計的分組、篩選條件與平均來源。statistics 只記錄相同的名稱、類型和適用的名額。"
+    "在 plan 說明每項統計的分組、篩選條件與平均或加總來源。statistics 只記錄相同的名稱、類型和適用的名額。"
     "只用名額計算剩餘時填 remaining；若承諾另外顯示總名額，須再列一筆 capacity。"
     "沒有問題或不支援項目時填空陣列。不要宣稱已建表。"
     "資料欄寬與換行由程式自動處理；不用詢問欄寬，也不要承諾能自訂像素。"
     "如果有原方案與新增的修改要求，保留未要求變更的設定；修訂版會另建表格，不會更新舊表。"
     "在 suggestions 最多提出兩項建議，優先說明能解決限制的模式或替代方案。沒有合適建議就留空。"
     "suggestions 只列尚未採用的新功能或替代做法。已採用功能的使用步驟放 reminders（貼心提醒），不可當成可選改善。"
+    "使用者建表後自行操作、查看或排序的說明，放 reminders；不是系統能替使用者加入的功能時，不得作為 suggestions 要求採用。"
     "分類依目前已確認方案判斷，不依功能名稱或特定用詞判斷。同一功能尚未採用時可為 suggestions，採用後的操作注意事項才是 reminders。"
     "reminders 不代表新增設定，不可擅自啟用未採用的同步或其他功能；沒有提醒時填空陣列。"
     "建議不算待確認問題，也不可加入 plan，除非使用者明確採用。"
@@ -137,16 +154,22 @@ PLANNING_SCHEMA = {
         "answer": {"type": "string"},
         "changes": {"type": "string"},
         "questions": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "questionChoices": {"type": "array", "items": {"type": "object", "properties": {
+            "question": {"type": "string"}, "options": {"type": "array", "minItems": 2, "maxItems": 4, "items": {"type": "string"}}},
+            "required": ["question", "options"], "additionalProperties": False}},
         "unsupported": {"type": "array", "items": {"type": "string", "minLength": 1}},
         "suggestions": {"type": "array", "maxItems": 2, "items": {"type": "string", "minLength": 1}},
         "reminders": {"type": "array", "items": {"type": "string", "minLength": 1}},
+        "useInputBlocks": {"type": "boolean", "description": "單表已要求或確認在資料頁上方填寫並送出成一筆明細時填 true；未採用時省略或填 false。"},
+        "statisticsPlacement": {"type": "string", "enum": ["top"],
+                                "description": "單表已要求將統計和明細放同頁時填 top；其他情況省略。"},
         "statistics": {
             "type": "array", "maxItems": 30,
             "items": {
                 "type": "object",
                 "properties": {
                     "label": {"type": "string", "minLength": 1},
-                    "type": {"type": "string", "enum": ["count", "average", "remaining", "capacity"]},
+                    "type": {"type": "string", "enum": list(STATISTIC_DESCRIPTIONS)},
                     "capacity": {"type": "integer", "minimum": 0},
                 },
                 "required": ["label", "type"],
@@ -161,8 +184,8 @@ GENERATOR = (
     "依使用者原話及已確認方案輸出完整 JSON。保留欄名、資料及已約定的欄位順序；欄位 ID 用英文。"
     "沒有提供資料列時，rows 留空；資料列內未提供的值填 null。勿補造資料、選項或採用未確認的建議。"
     "自由輸入欄省略 options 和 integer。僅在選單和選項明確確認後設定 options，不從初始資料推斷。"
-    "只有已確認變更下拉範圍時才填 dropdownRows。"
-    "沿用核准統計的名稱、類型、分組、篩選、平均來源及名額。在 column、groupBy 和 filters[].column 引用對應的欄位 ID，保留篩選原值。"
+    "只有已確認變更下拉範圍時才填 dropdownRows。若單表已確認使用獨立輸入區，設定 inputBlocks，沿用欄位順序、必填與新增動作。未明確要求必填時 required 留空。"
+    "沿用核准統計的名稱、類型、分組、篩選、平均或加總來源及名額。在 column、groupBy 和 filters[].column 引用對應的欄位 ID，保留篩選原值。"
     "無條件的全表筆數使用第一欄的非空白值；未約定欄位順序時，優先把每筆都有值的欄放第一欄。"
     "收到驗證回饋時修正指定問題，重新輸出完整 JSON，保留其餘確認內容。"
 )
@@ -244,7 +267,7 @@ def planning_schema_for_mode(mode):
 
 
 def planning_instructions(mode, capability):
-    sections = [PLANNER, capability, MODE_GUIDANCE, STATISTICS_GUIDANCE]
+    sections = [PLANNER, capability, MODE_GUIDANCE, composition_guide(mode)]
     if mode != "quick":
         sections.extend((SPLIT, POST_BUILD_MANAGEMENT, WORKFLOW_KNOWLEDGE, INVITATION_PLANNING, ACCESS_WINDOW_GUIDANCE))
     if mode == "sync":
@@ -252,7 +275,7 @@ def planning_instructions(mode, capability):
         sections.append(
             "分表入口也可在原任務建立單表。若使用者明確要自行登記、只建一張表或不分發，且沒有要求讓人各自填寫分表，"
             "填 singleTable=true 並直接規劃單表；聯絡信箱資料不可當成分表收件人。"
-            "單表只規劃欄位、資料與統計，省略分表設定。"
+            "單表可規劃欄位、資料、統計及輸入區塊，省略分表設定。"
             "單表可完成時不列 unsupported、不要求換入口。"
             "需要分派、分表、回寫、鎖定或寄填寫邀請時採分表，即使前一輪是單表。"
         )
@@ -272,6 +295,9 @@ def schema_for_mode(mode):
     if mode == "quick":
         properties.pop("workflow")
     else:
+        for key in ("autoSort", "statisticsPlacement", "inputBlocks"):
+            properties.pop(key)
+        properties["columns"]["items"]["properties"].pop("date")
         schema["required"].append("workflow")
         properties["rows"]["minItems"] = 1
         workflow = properties["workflow"]
@@ -456,6 +482,9 @@ def refresh_plan(client, state, save):
     else:
         state["mode"] = mode
         state.pop("requestedMode", None)
+        if mode != "quick":
+            draft.pop("statisticsPlacement", None)
+            draft.pop("useInputBlocks", None)
     if draft.get("invitation") != state.get("confirmedInvitation"):
         state.pop("confirmedInvitation", None)
     state["draft"] = draft
@@ -679,7 +708,7 @@ def answer_post_build_question(directory, state, question, client):
               "即使判定要改表，也要等使用者在入口同意另建新版。"
               "新版不會修改既有試算表，也不會自動搬移舊表中後來填寫的資料。"
               "離題時簡短回到表格主題。\n"
-              f"目前模式：{MODE_DETAILS[state['mode']][0]}。\n{MODE_GUIDANCE}\n{STATISTICS_GUIDANCE}")
+              f"目前模式：{MODE_DETAILS[state['mode']][0]}。\n{MODE_GUIDANCE}\n{composition_guide(state['mode'])}")
     if state["mode"] != "quick":
         prompt += "\n".join(("", SPLIT, POST_BUILD_MANAGEMENT, ACCESS_WINDOW_GUIDANCE, INVITATION_EDITING + INVITATION_VARIABLES))
         prompt += "\n只有設定含 workflow.minutes 的分表有啟用同步的管理入口。若要補加此功能，須另建新版。"
@@ -726,6 +755,8 @@ def generate_build_config(client, state, save):
     prompt = GENERATOR if mode == "quick" else "\n".join((GENERATOR, SPLIT_GENERATOR))
     messages = [("user", json.dumps({
         "mode": mode, "使用者原話": state["userTurns"], "已確認方案": state["approvedPlan"],
+        **({"核准使用輸入區塊": draft["useInputBlocks"]} if "useInputBlocks" in draft else {}),
+        **({"核准的統計位置": draft["statisticsPlacement"]} if "statisticsPlacement" in draft else {}),
         "使用者已接受不實作的限制": state.get("acceptedUnsupported", []),
         **({"核准的統計清單": state["approvedStatistics"]} if "approvedStatistics" in state else {}),
         **({"已核准的邀請信": state["approvedInvitation"]} if "approvedInvitation" in state else {}),
@@ -750,6 +781,10 @@ def generate_build_config(client, state, save):
             if any(type(workflow.get(key)) is not bool for key in ("allowAssigneeSubmit", "allowOwnerSubmit")):
                 raise ValueError("$.workflow：須分別指定填寫者自行送出與承辦人代送的布林值")
         validate_config(value, mode, state.get("approvedStatistics"), state.get("approvedInvitation"))
+        if "useInputBlocks" in draft and draft["useInputBlocks"] != bool(value.get("inputBlocks")):
+            raise ValueError("inputBlocks 須符合是否已核准使用輸入區塊")
+        if draft.get("statisticsPlacement") == "top" and value.get("statisticsPlacement") != "top":
+            raise ValueError("核准方案要求同頁上方統計，請設定 statisticsPlacement 為 top")
 
     state["config"] = validated_response(
         client, "config", prompt, messages, schema,

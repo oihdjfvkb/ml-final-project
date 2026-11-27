@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.request import ProxyHandler, Request, build_opener
 
 from keywords import KEYWORD_TABLE, SYSTEM, validate_keywords
+from keyword_descriptions import describe_keywords
 from deploy import ACCESS_LEVELS, deploy_web_app
 
 
@@ -47,7 +48,7 @@ def generate_config(description, model):
     system = SYSTEM + "依使用者實際提供的資料建構資料列，不捏造名單或信箱。"
     messages = [{"role": "system", "content": system}, {"role": "user", "content": description}]
     for attempt in range(1, 4):
-        payload = {"model": model, "format": KEYWORD_TABLE, "messages": messages,
+        payload = {"model": model, "format": describe_keywords(KEYWORD_TABLE), "messages": messages,
                    "stream": False, "think": False, "options": {"temperature": 0}}
         request = Request("http://127.0.0.1:11434/api/chat", data=json.dumps(payload).encode("utf-8"),
                           headers={"Content-Type": "application/json"})
@@ -84,7 +85,7 @@ function createGeneratedSpreadsheet() {{
   return resumeGeneratedJob_({json.dumps(key)}, JSON.parse({literal}));
 }}
 """
-    source = "\n\n".join((PROTOTYPE / filename).read_text(encoding="utf-8") for filename in ("Engine.gs", "Google.gs"))
+    source = "\n\n".join((PROTOTYPE / filename).read_text(encoding="utf-8") for filename in ("Engine.gs", "Google.gs", "AutoSort.gs", "Time.gs", "InputBlocks.gs"))
     initialization = (HERE / "初始化.gs").read_text(encoding="utf-8")
     (directory / "Code.gs").write_text(source + "\n\n" + initialization + entry, encoding="utf-8")
     return directory

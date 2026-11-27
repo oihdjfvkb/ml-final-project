@@ -41,6 +41,8 @@ def deployment_review(config):
     ]
     lines = ["下拉欄位（來自實際建表設定）：", *(options or ["無"])]
     statistics = config.get("statistics", [])
+    if statistics and config.get("statisticsPlacement") == "top":
+        lines += ["", "統計位置：資料分頁上方，明細接在下方。"]
     lines += ["", "建表時會顯示的統計項目："]
     for stat in statistics:
         details = []
@@ -48,6 +50,10 @@ def deployment_review(config):
             details.append(f"依「{column_labels[stat['groupBy']]}」分組")
         if stat["type"] == "average":
             details.append(f"平均來源「{column_labels[stat['column']]}」")
+        if stat["type"] == "sum":
+            details.append(f"加總來源「{column_labels[stat['column']]}」")
+        if stat["type"] == "difference":
+            details.append(f"「{stat['minuend']}」減「{stat['subtrahend']}」")
         if "capacity" in stat:
             details.append(f"總名額 {stat['capacity']}")
         for condition in stat["filters"]:
@@ -140,8 +146,12 @@ def local_usage_guide(config):
         lines.append("分表填寫期間，可在「管理」調整整份分表、分頁或儲存格的額外鎖定。")
         if config["mode"] == "sync" and flow.get("minutes"):
             lines.append("需要定時同步時，到「管理」啟用；同步暫存不等於正式送出。")
+    if config.get("inputBlocks"):
+        lines.append("在「資料」分頁上方的輸入區填寫，勾選送出並等待新增成功。")
     if config.get("statistics"):
-        lines.append("統計結果在總表的「統計」分頁。")
+        lines.append("統計結果在「資料」分頁上方，請在下方明細區填寫。"
+                     if config.get("statisticsPlacement") == "top"
+                     else "統計結果在總表的「統計」分頁。")
     lines.append("建表完成後，可回建表助手用「送出回覆或提問」詢問操作方式。要調整時，輸入修改需求並確認規劃新版；網頁版也可按「重新修改」。確認新版方案後才另建表格，原表會保留，已填資料不會自動搬到新版。")
     return "\n".join(lines)
 

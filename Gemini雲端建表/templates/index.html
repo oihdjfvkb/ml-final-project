@@ -6,6 +6,17 @@
   <title>織格 WeaveSheet</title>
   <link rel="icon" type="image/png" href="{{ url_for('brand_asset', asset='logo.png') }}">
   <style>
+    /* Keep scrollbars simple and unobtrusive. */
+    @supports selector(::-webkit-scrollbar) {
+      ::-webkit-scrollbar { width: 14px; height: 14px; }
+      ::-webkit-scrollbar-button { display: none; }
+      ::-webkit-scrollbar-track { background: transparent; }
+      ::-webkit-scrollbar-thumb { background: #789078; border: 4px solid transparent; border-radius: 8px; background-clip: padding-box; }
+      ::-webkit-scrollbar-corner { background: transparent; }
+    }
+    @supports not selector(::-webkit-scrollbar) {
+      * { scrollbar-width: thin; scrollbar-color: #345b41 transparent; }
+    }
     :root {
       --primary: #365b43;
       --bg: #f5f3ea;
@@ -26,6 +37,7 @@
     [hidden] { display: none !important; }
     .btn:disabled { opacity: 0.5; cursor: not-allowed; }
     .btn-outline { background: transparent; color: var(--primary); border: 1px solid var(--primary); }
+    #decisionOptions [aria-pressed="true"] { background: var(--primary); color: white; }
     .btn-success { background: #3f6946; }
     .btn-clay { background: #89573d; }
     .btn-clay:hover { background: #70452f; }
@@ -152,7 +164,11 @@
     .plan-card { grid-area: plan; }
     .conversation-card, .plan-card { margin: 16px 10px; min-width: 0; }
     #taskHeading { overflow-wrap: anywhere; }
+    #decisionExpand { position: absolute; right: 0; bottom: 0; z-index: 3; width: 36px; height: 36px; padding: 0; display: grid; place-items: center; border-radius: 8px 8px 0 0; }
+    .chat-frame { position: relative; min-height: 0; }
+    .chat-frame .chat-box { height: 100%; }
     .composer-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 34px; }
+    #decisionSendHint { color: #713b2c; font-size: 0.82rem; }
     .composer-mode { margin-right: auto; color: var(--muted); }
     .mobile-view-switch { display: none; }
 
@@ -161,8 +177,9 @@
       --prompt-min-height: calc(3em + 16px);
       --conversation-gap: 10px;
       display: grid;
-      grid-template-rows: minmax(0, 1fr) auto;
-      gap: var(--conversation-gap);
+      position: relative;
+      grid-template-rows: minmax(0, 1fr) auto auto;
+      gap: 0;
       height: calc(var(--default-chat-height) + var(--prompt-min-height) + var(--conversation-gap));
       margin-bottom: 10px;
       font-size: 0.9rem;
@@ -224,6 +241,7 @@
     :focus-visible { outline: 2px solid #496d42; outline-offset: 2px; }
     textarea::placeholder, input::placeholder { color: #66715f; opacity: 1; }
     textarea { min-height: 68px; resize: vertical; }
+    #decisionCustom { min-height: calc(1.5em + 16px); height: calc(1.5em + 16px); line-height: 1.5; resize: none; overflow-y: auto; }
     #promptInput {
       font-size: inherit;
       line-height: inherit;
@@ -243,7 +261,9 @@
     .msg-assistant.is-thinking img { margin: 0; flex: none; }
     .welcome-title, .welcome-tagline { color: var(--primary); font-weight: 700; }
     .account-warning { color: #713b2c; }
-    .authorization-alert { white-space: normal; }
+    .touch-hint { position: fixed; z-index: 2147483646; max-width: min(280px, calc(100vw - 24px)); padding: 9px 12px; border-radius: 8px; background: #314b39; color: white; box-shadow: 0 3px 12px #0003; font-size: 14px; pointer-events: none; }
+    .alert.authorization-alert { white-space: normal; }
+    .authorization-alert .authorization-message { margin: 0 0 2em; }
     .authorization-notice { color: #713b2c; margin: 0 0 12px; }
     .alert { padding: 10px 12px; border-radius: 6px; background: #eaf1e4; border-left: 4px solid var(--primary); margin: 10px 0; white-space: pre-wrap; font-size: 0.88rem; }
     .alert-warn { background: #f8eee3; border-left-color: #9b5c36; color: #743c21; }
@@ -251,6 +271,33 @@
     dialog { width: min(460px, calc(100% - 24px)); border: 1px solid var(--border); border-radius: 10px; padding: 20px; background: var(--card); color: var(--text); }
     dialog::backdrop { background: rgb(37 52 38 / 55%); }
     dialog h2 { margin-top: 0; font-size: 1.1rem; }
+    .template-entry { margin: 14px 0 10px; }
+    .template-entry h2 { font-size: 1rem; font-weight: 700; margin: 0 0 4px; color: var(--primary); }
+    #templateDialog { width: min(880px, calc(100% - 24px)); max-height: 88vh; overflow: auto; }
+    .template-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
+    .template-filters button[aria-pressed="true"] { background: var(--primary, #315b41); color: white; }
+    .template-card { display: grid; grid-template-columns: clamp(150px, 30%, 250px) minmax(0, 1fr) auto; gap: 16px; align-items: start; padding: 16px 0; border-bottom: 1px solid var(--border); }
+    .template-card h3 { margin: 0 0 5px; }
+    .template-card p { margin: 0 0 6px; line-height: 1.5; }
+    .template-preview { display: block; width: 100%; aspect-ratio: 4 / 3; padding: 4px; background: #f4f6ee; border: 1px solid var(--border); border-radius: 8px; }
+    button.template-preview { cursor: zoom-in; }
+    .template-preview { overflow: hidden; }
+    .template-preview img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: top left; }
+    .template-preview-empty { display: grid; place-items: center; text-align: center; }
+    .template-note { color: #526453; font-size: .85rem; }
+    .template-links { display: flex; flex-wrap: wrap; gap: 8px 14px; margin-top: 10px; }
+    .template-links a { display: inline-block; padding: 7px 12px; border-radius: 6px; background: #96583f; color: #fff; text-decoration: none; }
+    .template-links a:hover, .template-links a:focus-visible { background: #76412e; }
+    #templateImageDialog { width: min(1200px, calc(100% - 24px)); max-height: 94dvh; padding: 14px; box-sizing: border-box; }
+    #templateImageDialog::backdrop { background: rgb(16 24 18 / 78%); }
+    .template-image-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 10px; }
+    .template-image-header h2 { margin: 0; }
+    #templateLargeImage { display: block; max-width: 100%; max-height: 78dvh; margin: auto; object-fit: contain; }
+    @media (max-width: 600px) {
+      .template-card { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+      .template-preview { max-width: 360px; aspect-ratio: 16 / 9; }
+      .template-card > button:not(.template-preview) { justify-self: start; }
+    }
     .dialog-brand { display: block; width: 32px; height: 32px; margin-bottom: 12px; }
     #messageText { white-space: pre-wrap; overflow-wrap: anywhere; }
     .feedback-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -311,6 +358,10 @@
 
     <aside class="task-sidebar" id="taskSidebar" aria-label="任務">
       <img class="brand" src="{{ url_for('brand_asset', asset='logo-name.png') }}" alt="織格 WeaveSheet">
+      <section class="template-entry" aria-labelledby="templateEntryTitle">
+        <h2 id="templateEntryTitle">織表範本</h2>
+        <button type="button" class="btn btn-outline" id="templateOpen" onclick="openTemplates()">瀏覽範本</button>
+      </section>
       <fieldset class="mode-choices" id="modeChoices">
         <legend>建表模式</legend>
         <label><input type="radio" name="mode" id="modeQuick" value="quick" onchange="selectMode(this.value)">單表建置</label>
@@ -323,12 +374,27 @@
     <section class="card conversation-card" id="conversationCard" aria-labelledby="taskHeading">
       <h3><button type="button" class="btn btn-outline mobile-view-switch" onclick="setMobileView(true)">方案建表</button><span id="taskHeading">新任務</span></h3>
       <div class="conversation">
-        <div class="chat-box" id="chatLog">請在下方輸入想建立的試算表需求...</div>
-        <textarea id="promptInput" rows="2" oninput="resizePrompt(this)" placeholder="例如：做一份活動報名表，欄位有姓名、班級和參加狀態（參加/候補/取消），統計參加人數。"></textarea>
+        <div class="chat-frame"><div class="chat-box" id="chatLog">請在下方輸入想建立的試算表需求...</div>
+        <button type="button" id="decisionExpand" hidden class="btn" aria-label="展開回答卡片" title="展開回答卡片" onclick="toggleDecisions()">＋</button></div>
+        <section id="decisionDialog" hidden aria-labelledby="decisionTitle" style="background:#eef3e9;border:1px solid var(--border);border-radius:0 0 10px 10px;padding:12px;margin:0;height:35vh;overflow:auto">
+  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+  <h2 id="decisionTitle">確認需求</h2>
+  <p id="decisionQuestion"></p>
+  <div id="decisionOptions" class="feedback-actions"></div>
+  <label for="decisionCustom">不在選項中？自行輸入</label>
+  <textarea id="decisionCustom" rows="1" style="width:100%" oninput="resizeDecisionInput(this)"></textarea>
+  <div class="feedback-actions">
+    <button type="button" class="btn btn-outline" id="decisionPrevious" aria-label="上一題" title="上一題" onclick="moveDecision(-1)">‹</button>
+    <button type="button" class="btn btn-outline" id="decisionNext" aria-label="下一題" title="下一題" onclick="moveDecision(1)">›</button>
+    <button type="button" class="btn" onclick="answerDecision()">送出文字回答</button>
+  </div>
+</section>
+        <textarea id="promptInput" rows="2" oninput="resizePrompt(this)" style="margin-top:10px" placeholder="例如：做一份活動報名表，欄位有姓名、班級和參加狀態（參加/候補/取消），統計參加人數。"></textarea>
       </div>
       <div class="composer-actions">
         <span class="composer-mode">目前模式 <strong id="modeText">分表填寫與回收</strong></span>
         <button class="btn btn-outline" id="btnRevise" onclick="reviseTask()" hidden>重新修改</button>
+        <span id="decisionSendHint" role="status" hidden></span>
         <button type="button" class="btn" id="btnReply" onclick="sendPrompt()">傳送</button>
       </div>
       <p id="postBuildHint" hidden>可繼續詢問操作方式；要改表，請輸入修改內容後按「重新修改」。確認新版方案後才會另建表格，已填資料不會自動搬移。</p>
@@ -368,6 +434,28 @@
       <div id="statusBox" style="margin-top:14px;"></div>
     </section>
   </main>
+
+<dialog id="templateDialog" aria-labelledby="templateTitle">
+  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+  <h2 id="templateTitle">織表範本</h2>
+  <p>挑選接近需求的設計，帶入討論後可自由修改，再確認建表。</p>
+  <div class="template-filters" aria-label="範本分類">
+    <button type="button" class="btn btn-outline" data-template-filter="all" aria-pressed="true" onclick="filterTemplates('all')">全部</button>
+    <button type="button" class="btn btn-outline" data-template-filter="生活" aria-pressed="false" onclick="filterTemplates('生活')">生活</button>
+    <button type="button" class="btn btn-outline" data-template-filter="活動" aria-pressed="false" onclick="filterTemplates('活動')">活動</button>
+    <button type="button" class="btn btn-outline" data-template-filter="行政" aria-pressed="false" onclick="filterTemplates('行政')">行政</button>
+  </div>
+  <div id="templateGrid" data-preview-base="{{ url_for('static', filename='template-previews/') }}"></div>
+  <div class="feedback-actions"><button type="button" class="btn btn-outline" onclick="byId('templateDialog').close()">關閉</button></div>
+</dialog>
+
+<dialog id="templateImageDialog" aria-labelledby="templateImageTitle" onclick="closeTemplateImageOnBackdrop(event)">
+  <div class="template-image-header">
+    <h2 id="templateImageTitle">範本截圖</h2>
+    <form method="dialog"><button class="btn btn-outline" autofocus>關閉</button></form>
+  </div>
+  <img id="templateLargeImage" alt="">
+</dialog>
 
 <dialog id="renameDialog" aria-labelledby="renameTitle">
   <form onsubmit="saveTaskName(event)">
@@ -449,6 +537,21 @@ function resizePrompt(input) {
   input.style.minHeight = '';
   input.scrollTop = input.value && input.selectionEnd === input.value.length ? input.scrollHeight : scrollTop;
   if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+function resizeDecisionInput(input) {
+  const scrollTop = input.scrollTop;
+  input.style.minHeight = '0';
+  input.style.height = '0';
+  const style = getComputedStyle(input);
+  const lineHeight = parseFloat(style.lineHeight);
+  const borders = parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+  const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+  const maximum = 3 * lineHeight + padding + borders;
+  const wanted = input.scrollHeight + (input.value ? lineHeight : 0) + borders;
+  input.style.height = `${Math.min(Math.ceil(wanted), Math.floor(maximum))}px`;
+  input.style.minHeight = '';
+  input.scrollTop = input.value && input.selectionEnd === input.value.length ? input.scrollHeight : scrollTop;
 }
 
 function clearSentPrompt(input, text) {
@@ -541,6 +644,163 @@ function selectMode(mode) {
   if (currentTask || busy) return;
   newTaskMode = mode;
   renderMode();
+}
+
+// A template supplies an editable request, never an approved build configuration.
+const weaveTemplates = [
+  {id: 'spending', category: '生活', title: '分類支出追蹤', mode: 'quick',
+    screenshot: 'spending.png',
+    demo: 'https://docs.google.com/spreadsheets/d/1p4oTGGt0G55xeZFMSzYjpQXSKz56RouBgxMhDYo2Nr4/edit',
+    description: '適合整理日常花費。記下日期、支出類別、項目與金額，查看各類別支出及全部支出總額。',
+    source: 'https://www.consumerfinance.gov/documents/5178/cfpb_ymyg_analyze-your-spending-tracker.pdf',
+    request: '請建立單表分類支出追蹤表，欄位包含日期、類別、項目、金額與備註。類別提供飲食、交通、居住、生活用品、其他，統計各類別金額及全部支出總額。請先和我確認方案。'},
+  {id: 'monthly-budget', category: '生活', title: '月度收支預算', mode: 'quick',
+    screenshot: 'monthly-budget.png',
+    demo: 'https://docs.google.com/spreadsheets/d/1T3fHAGUmxMPGQQgKD35w1vVheF3ibmBgDuiFQVEqX90/edit',
+    description: '適合以一張表整理一個月的收支。記錄日期、收入或支出、類別與支付方式，查看收入總額、支出總額及餘額。',
+    source: 'https://files.consumerfinance.gov/f/documents/cfpb_well-being_monthly-budget.pdf',
+    request: '請建立單表月度收支預算表，記錄日期、收支類型、類別、項目、支付方式與金額，統計收入總額、支出總額及兩者相減的餘額。這份表只記錄一個月，不需要依日期自動篩選月份。請先和我確認方案。'},
+  {id: 'event-budget', category: '活動', title: '活動經費紀錄', mode: 'quick',
+    screenshot: 'event-budget.png',
+    demo: 'https://docs.google.com/spreadsheets/d/1-Is8GPf3I4cbB5l4IOCjOyMJMUh8zEqDRR4qmj6kPuA/edit',
+    description: '適合規劃活動經費。列出場地、餐飲或設備等項目的預估與實際金額，查看兩者總額和差額。',
+    source: 'https://www.smartsheet.com/free-event-budget-templates-simple-complex',
+    request: '請建立單表活動經費紀錄，欄位有類別、項目、預估金額、實際金額、備註。統計預估總額、實際總額，以及預估總額減實際總額。請先和我確認方案。'},
+  {id: 'event-attendance', category: '活動', title: '活動簽到紀錄', mode: 'quick',
+    screenshot: 'attendance.png',
+    demo: 'https://docs.google.com/spreadsheets/d/1GE8_vf_rumWfRN3IUAvwLpjXqzIvYV4C9LDbtMD-Bh0/edit',
+    description: '適合讀書會或工作坊。整理參加名單並記錄簽到狀態，查看已簽到與未簽到的人數。',
+    source: 'https://www.smartsheet.com/free-sign-and-sign-sheet-templates',
+    request: '請建立單表活動簽到紀錄，欄位包含姓名、聯絡方式、活動名稱及簽到狀態，簽到狀態選項為已簽到與未簽到，統計已簽到及未簽到筆數。請先和我確認方案。'},
+  {id: 'training', category: '行政', title: '訓練完成紀錄', mode: 'quick',
+    screenshot: 'training.png',
+    demo: 'https://docs.google.com/spreadsheets/d/1YNAf5FLKj9qsXs_ab-QXs83XdpXnXH9uLWrwuJcNgcQ/edit',
+    description: '適合追蹤新人訓練或內部課程。記錄部門、訓練項目與完成狀態，查看各階段的筆數。',
+    source: 'https://www.smartsheet.com/training-plan-templates',
+    request: '請建立單表訓練完成紀錄，包含姓名、部門、訓練項目、完成狀態與備註，完成狀態選項為未開始、進行中、已完成，依部門統計已完成人數與未完成筆數。請先和我確認方案。'},
+  {id: 'expenses', category: '行政', title: '多人費用回收', mode: 'sync',
+    screenshot: 'expenses.png',
+    demo: 'https://docs.google.com/spreadsheets/d/1b3lN3IlUZaHy7Uu1xu0rpWfQvc7IBqEsYK8HqfMJTss/edit',
+    childDemos: ['https://docs.google.com/spreadsheets/d/16jLIJdSuRYcTtr9_fU4Smg3-3ASwD848gPyTI7HJrEY/edit', 'https://docs.google.com/spreadsheets/d/1eyj50Wb6QJq9wrm06drm9e9wcrYuqJK-zmoh0GnNInA/edit'],
+    description: '適合由多人填報活動或工作費用。依負責人分發分表，回收金額與備註，並在總表查看各人小計及總額。',
+    source: 'https://www.smartsheet.com/template-gallery/expense-tracking-and-reporting',
+    request: '請建立多人費用填報的總表與分表，依負責人信箱分配既有項目。欄位包含負責人信箱、代號、項目、金額、備註與送出狀態。金額必填，填寫者只能修改金額與備註，可自行送出；總表依負責人統計金額並顯示總額。請先詢問我分配資料與邀請信內容。'},
+  {id: 'ledger', category: '生活', title: '個人記帳', mode: 'quick',
+    screenshot: 'ledger.png',
+    demo: 'https://docs.google.com/spreadsheets/d/10DU8Jwq5Rv-K1tuihY0Tmyit04yCWNmMRuVLPMP02YI/edit',
+    description: '適合一人或單一窗口日常記帳。記錄收入、支出、項目與金額，查看收支總額及結餘，欄位可依需求調整。',
+    source: 'https://files.consumerfinance.gov/f/documents/cfpb_well-being_monthly-budget.pdf',
+    request: '我要建立一份單表記帳表。欄位包含日期、收支類別、項目說明、金額及備註，收支類別可選收入或支出。請在同一工作表上方提供新增紀錄的輸入區，並統計收入總額、支出總額及結餘。請先和我確認方案，我可能還會調整。'},
+  {id: 'activity', category: '活動', title: '活動準備進度', mode: 'sync',
+    screenshot: 'activity.png',
+    demo: 'https://docs.google.com/spreadsheets/d/1LGjx0vZA4Uh52jzNAw8ghHf4ywwRBdeGRtbc1DRI-rM/edit',
+    childDemos: ['https://docs.google.com/spreadsheets/d/1Ode-H1CZj4c270k4ZtibL4bOq4dZoyJYptityAJoUtM/edit', 'https://docs.google.com/spreadsheets/d/1dRpWeJRvWGrPzFQgkRBZi-ursG9536RvtGzTCWdZVVE/edit'],
+    description: '適合分組籌備活動。依負責人分發工作項目，讓各組更新進度與備註，再從總表查看完成情況。',
+    source: 'https://www.smartsheet.com/free-event-planning-templates',
+    request: '我要建立活動準備進度表，依負責人信箱建立分表。欄位包含組別、工作項目、負責人信箱、目前進度和備註。進度選項是未開始、進行中、已完成，負責人可修改進度和備註。總表統計各組工作數量及已完成數量，並可寄出邀請，讓填寫者確認送出。請先協助我確認欄位、負責人名單和工作資料，不要自行補造信箱。'},
+  {id: 'grades', category: '行政', title: '學生成績收集', mode: 'sync',
+    demo: 'https://docs.google.com/spreadsheets/d/1U9LbbsVa4sBg9KLiZytImzZBphqE2wWIRYn8AS7rKh8/edit',
+    childDemos: ['https://docs.google.com/spreadsheets/d/1XEjh-x3WDuTPuiFuURJMCt3g9CqFG9KI1obawaHCrAI/edit', 'https://docs.google.com/spreadsheets/d/15O5nUWLoD9Bvzd2tt12JlZlG4fDPeP506bO_CUhTK0Q/edit'],
+    description: '適合系辦收集學生成績。依教師分發學生名單，讓老師填寫成績，並由總表查看回收與繳交狀態。',
+    screenshot: 'grades-full.png',
+    request: '系辦要收集老師填寫的學生成績，依教師信箱建立分表，讓每位教師只看到自己負責的學生。欄位包含教師信箱、學生姓名、學號、年級及成績，教師只能修改成績，成績必填。系辦從總表寄出邀請，教師在分表確認送出，漏填不能送出。總表依教師統計已送出及未送出的筆數。請先讓我提供教師信箱和學生資料，不要自行補造。'},
+];
+
+function renderTemplates(category = 'all') {
+  const grid = byId('templateGrid');
+  grid.replaceChildren();
+  for (const template of weaveTemplates.filter(item => category === 'all' || item.category === category)) {
+    const card = document.createElement('article');
+    card.className = 'template-card';
+    const screenshot = template.screenshot && grid.dataset.previewBase + template.screenshot;
+    const preview = document.createElement(screenshot ? 'button' : 'div');
+    preview.className = 'template-preview';
+    if (screenshot) {
+      preview.type = 'button';
+      preview.setAttribute('aria-label', '放大「' + template.title + '」截圖');
+      const image = document.createElement('img');
+      image.src = screenshot;
+      image.alt = '';
+      preview.appendChild(image);
+      preview.addEventListener('click', () => {
+        byId('templateImageTitle').textContent = template.title + '截圖';
+        const largeImage = byId('templateLargeImage');
+        largeImage.src = screenshot;
+        largeImage.alt = template.title + '的 Google 試算表畫面';
+        byId('templateImageDialog').showModal();
+      });
+    } else {
+      preview.classList.add('template-preview-empty', 'template-note');
+      preview.textContent = '截圖待補';
+    }
+    const media = document.createElement('div');
+    media.appendChild(preview);
+    const details = document.createElement('div');
+    const title = document.createElement('h3');
+    title.textContent = template.title;
+    const description = document.createElement('p');
+    description.textContent = template.description;
+    const mode = document.createElement('p');
+    mode.className = 'template-note';
+    mode.textContent = template.mode === 'quick' ? '單表建置' : '分表填寫與回收';
+    details.append(title, description, mode);
+    if (template.demo) {
+      const links = document.createElement('div');
+      links.className = 'template-links';
+      const demos = [{url: template.demo, label: template.childDemos ? '查看總表' : '查看成品'},
+        ...(template.childDemos || []).map((url, index) => ({url, label: '查看分表 ' + (index + 1)}))];
+      for (const demo of demos) {
+      const link = document.createElement('a');
+      link.href = demo.url;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.textContent = demo.label;
+      links.appendChild(link);
+      }
+      details.appendChild(links);
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'btn';
+    button.textContent = '使用這個設計';
+    button.addEventListener('click', () => useTemplate(template.id));
+    card.append(media, details, button);
+    grid.appendChild(card);
+  }
+}
+
+function closeTemplateImageOnBackdrop(event) {
+  const dialog = event.currentTarget;
+  if (event.target !== dialog) return;
+  const {left, right, top, bottom} = dialog.getBoundingClientRect();
+  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) dialog.close();
+}
+
+function filterTemplates(category) {
+  document.querySelectorAll('[data-template-filter]').forEach(button =>
+    button.setAttribute('aria-pressed', String(button.dataset.templateFilter === category)));
+  renderTemplates(category);
+}
+
+function openTemplates() {
+  if (busy) return;
+  filterTemplates('all');
+  byId('templateDialog').showModal();
+}
+
+async function useTemplate(id) {
+  const template = weaveTemplates.find(item => item.id === id);
+  if (!template || busy) return;
+  const input = byId('promptInput');
+  if (input.value.trim() && !await showMessage('使用範本會取代尚未送出的文字，是否繼續？', {confirm: true})) return;
+  byId('templateDialog').close();
+  await loadTask(null);
+  newTaskMode = template.mode;
+  renderMode();
+  input.value = template.request;
+  resizePrompt(input);
+  setMobileView(false);
+  input.focus();
 }
 
 function sendPrompt() {
@@ -707,10 +967,12 @@ async function sendReply(message, waitingText) {
 async function replyTask() {
   const input = byId('promptInput');
   const text = input.value.trim();
-  if (!text) return showMessage('請先輸入回覆或問題。');
+  const answers = decisionQueue.map((item, index) => decisionAnswers[index] ? item.question + '\n回答：' + decisionAnswers[index] : '').filter(Boolean).join('\n\n');
+  if (!text && !answers) return showMessage('請先輸入回覆或選擇答案。');
+  const message = [text, answers].filter(Boolean).join('\n\n');
   const completed = currentTask?.canCreateRevision === true;
   clearSentPrompt(input, text);
-  if (await sendReply(text, completed ? 'AI 正在回答問題…' : 'AI 正在更新方案…')) {
+  if (await sendReply(message, completed ? 'AI 正在回答問題…' : 'AI 正在更新方案…')) {
     const lastReply = currentTask?.postBuildChat?.at(-1);
     if (currentTask?.canCreateRevision && lastReply?.revisionRequested === true) await reviseTask(text);
   } else if (!input.value) {
@@ -846,6 +1108,59 @@ function chatNote(label, items) {
   return `<div class="alert"><strong>${escapeHtml(label)}</strong>\n• ${items.map(escapeHtml).join('\n• ')}</div>`;
 }
 
+let decisionQueue = [], decisionAnswers = [], decisionKey = '', decisionIndex = 0;
+const decisionSessions = new Map();
+let decisionRun = null;
+function updateDecisionSendHint() {
+  const count = decisionQueue.filter((_, index) => Boolean(decisionAnswers[index])).length;
+  const hint = byId('decisionSendHint');
+  hint.hidden = !count;
+  hint.textContent = count ? `已回答 ${count}／${decisionQueue.length} 題，按傳送交給 AI` : '';
+}
+function saveDecision() {}
+function updateDecisionToggle() {
+  const button = byId('decisionExpand'), expanded = !byId('decisionDialog').hidden;
+  button.hidden = !decisionQueue.length;
+  button.textContent = expanded ? '−' : '＋';
+  button.setAttribute('aria-label', expanded ? '收合回答卡片' : '展開回答卡片');
+  button.title = expanded ? '收合回答卡片' : '展開回答卡片';
+}
+function collapseDecisions() { byId('decisionDialog').hidden = true; updateDecisionToggle(); }
+function toggleDecisions() { if (byId('decisionDialog').hidden) openDecisions(); else collapseDecisions(); }
+function openDecisions() { byId('decisionDialog').hidden = false; updateDecisionToggle(); showDecision(); }
+function showDecision() {
+  const item = decisionQueue[decisionIndex];
+  if (!item) { collapseDecisions(); return; }
+  byId('decisionTitle').textContent = '確認需求 ' + (decisionIndex + 1) + ' / ' + decisionQueue.length;
+  byId('decisionPrevious').disabled = decisionIndex === 0;
+  byId('decisionNext').disabled = decisionIndex === decisionQueue.length - 1;
+  byId('decisionQuestion').textContent = item.question;
+  byId('decisionCustom').value = '';
+  resizeDecisionInput(byId('decisionCustom'));
+  byId('decisionQuestion').textContent += decisionAnswers[decisionIndex] ? '\n目前回答：' + decisionAnswers[decisionIndex] : '';
+  const options = byId('decisionOptions'); options.innerHTML = '';
+  for (const text of item.options) {
+    const button = document.createElement('button');
+    button.type = 'button'; button.className = 'btn btn-outline'; button.textContent = text;
+    button.onclick = () => submitDecision(text);
+    options.appendChild(button);
+  }
+}
+function moveDecision(direction) {
+  decisionIndex = Math.max(0, Math.min(decisionQueue.length - 1, decisionIndex + direction));
+  showDecision();
+}
+async function submitDecision(answer) {
+  const value = answer.trim();
+  if (!value || busy || !decisionQueue[decisionIndex]) return;
+  decisionAnswers[decisionIndex] = value;
+  updateDecisionSendHint();
+  const unanswered = decisionQueue.findIndex((_, index) => !decisionAnswers[index]);
+  if (unanswered < 0) { collapseDecisions(); return; }
+  decisionIndex = unanswered; showDecision();
+}
+function answerDecision() { return submitDecision(byId('decisionCustom').value); }
+
 function userMessage(text) {
   return `<div class="msg-user"><div class="msg-user-content">${escapeHtml(text)}</div></div>`;
 }
@@ -863,6 +1178,13 @@ function showPendingMessage(text, waitingText) {
 
 function renderState(data) {
   const differentTask = currentRunId !== (data?.runId || null);
+  if (differentTask) {
+    saveDecision();
+    decisionQueue = [];
+    decisionAnswers = [];
+    updateDecisionSendHint();
+    collapseDecisions();
+  }
   const differentReview = currentTask?.reviewId !== data?.reviewId;
   currentRunId = data?.runId || null;
   currentTask = data;
@@ -885,6 +1207,7 @@ function renderState(data) {
   if (draft?.answer) messages.push(assistantMessage(draft.answer));
   messages.push(
     chatNote('想請你確認的問題', draft?.questions || []),
+    (draft?.questions?.length || suggestions.length) ? '<button type="button" class="btn btn-outline" onclick="openDecisions()">逐題回答與選擇改善</button>' : '',
     chatNote('方案更新', draft?.changes?.trim() ? [draft.changes] : []),
     chatNote('可選改善（預設不套用）', suggestions),
     chatNote('貼心提醒', draft?.reminders || []),
@@ -897,6 +1220,25 @@ function renderState(data) {
   if (differentTask || log.innerHTML !== chat) {
     log.innerHTML = chat;
     log.scrollTop = log.scrollHeight;
+  }
+  if (data && draft) {
+    const incoming = (draft.questions || []).map(question => ({question, options:
+      draft.questionChoices?.find(item => item.question === question)?.options || []}));
+    for (const suggestion of suggestions) incoming.push({question: '可選改善：' + suggestion, options: ['採用這項改善', '不採用，維持目前方案']});
+    const turnKey = JSON.stringify([data.runId, data.userTurns?.length || 0, incoming]);
+    if (!decisionSessions.has(turnKey)) decisionSessions.set(turnKey, {items: incoming, answers: [], index: 0});
+    const session = decisionSessions.get(turnKey);
+    if (turnKey !== decisionKey) {
+      decisionQueue = session.items; decisionAnswers = session.answers; decisionIndex = session.index;
+      byId('decisionDialog').hidden = !incoming.length;
+    }
+    updateDecisionSendHint();
+    byId('decisionExpand').hidden = !decisionQueue.length;
+    if (decisionQueue.length) {
+      updateDecisionToggle();
+      showDecision();
+    } else collapseDecisions();
+    decisionKey = turnKey;
   }
   byId('planArea').textContent = draft?.plan || '尚未產生規劃方案。';
   if (data?.requestedMode === 'sync' && data.mode === 'quick') {
@@ -980,7 +1322,7 @@ function renderProgress(data) {
     const help = document.getElementById('authorizationAccountHelp');
     const wasOpen = help?.open && help.dataset?.runId === data.runId;
     box.innerHTML = `<div class="alert authorization-alert"><strong>第 3 步：開啟 Google 建表頁</strong>
-      <p class="account-warning"><strong>⚠ 注意</strong><br>${account}</p><p>${escapeHtml(p.message)}</p>
+      <p class="account-warning"><strong>⚠ 注意</strong><br>${account}</p><p class="authorization-message">${escapeHtml(p.message)}</p>
       <p class="authorization-notice">Google 可能顯示「未經驗證」。此專案尚未通過 Google 驗證，請先核對名稱與權限再決定是否允許。Drive 與試算表權限可存取、修改及刪除帳號中的檔案，用於建立與管理表格；寄信權限用於傳送邀請，自動執行權限用於送出回寫及排程。實際要求以 Google 畫面為準。</p>
       <a href="${escapeHtml(p.launchUrl)}" target="_blank" rel="noopener" class="btn">前往 Google 完成建表授權</a>
       <details id="authorizationAccountHelp" data-run-id="${escapeHtml(data.runId)}"${wasOpen ? ' open' : ''}>
@@ -1112,6 +1454,13 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
 <dialog id="updatesDialog" aria-labelledby="updatesTitle">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
   <h2 id="updatesTitle">更新修復</h2>
+  <h3>版本 2026.11.28.1</h3>
+  <ul>
+    <li>單表可選編輯後整列自動排序，並等待指定欄位填完再移動資料。</li>
+    <li>新增數值加總，可依類別分組或篩選，適用於收入、支出及費用統計。</li>
+    <li>新增統計結果相減，可用收入減支出計算結餘；尚未提供逐筆累積餘額。</li>
+    <li>聊天區可逐題選擇或輸入回答，也能收合卡片及回看修改；聊天中的原說明繼續保留。</li>
+  </ul>
   <h3>版本 2026.11.27.1</h3>
   <ul>
     <li>登入時一次選擇 Google 帳號並授權，移除織格自己的試用名單檢查。</li>
@@ -1144,6 +1493,10 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
 })();
 document.addEventListener('click', event => {
   const control = event.target.closest('button, .btn, .task-name, .task-rename');
+  if (window.touchHintSuppress && (event.target === window.touchHintSuppress || window.touchHintSuppress.contains(event.target))) {
+    window.touchHintSuppress = null;
+    event.preventDefault(); event.stopImmediatePropagation(); return;
+  }
   if (!control || control.disabled || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const bounds = control.getBoundingClientRect();
   const layer = document.createElement('div');
@@ -1180,6 +1533,106 @@ document.addEventListener('click', event => {
     setTimeout(() => { window.location.href = control.href; }, 450);
   }
 }, true);
+</script>
+<script>
+(() => {
+  const hints = {
+    newTaskButton: '開始一個新的建表對話',
+    btnReply: '傳送輸入內容，讓 AI 回答或更新方案',
+    btnRevise: '沿用原對話規劃新版，確認後另建表格',
+    btnEditMail: '描述邀請信需要調整的內容',
+    btnConfirmMail: '確認目前預覽的邀請信內容',
+    btnSubmitMailEdit: '請 AI 依修改需求更新信件',
+    btnPrepare: '確認方案並產生可核對的建表設定',
+    btnDeploy: '依確認的設定建立並部署 Google 建表專案',
+    saveTaskNameButton: '儲存這個任務的新名稱',
+    feedbackClose: '關閉回饋提醒，返回原畫面',
+    decisionPrevious: '回到上一題，保留目前答案',
+    decisionNext: '前往下一題，保留目前答案',
+  };
+  const labels = {
+    '使用 Google 帳號登入': '前往 Google 選擇帳號並授權',
+    '使用說明': '查看操作步驟與常見錯誤 QA',
+    '查看更新修復': '查看版本與更新內容',
+    '更新修復': '查看版本與更新內容',
+    '填寫使用回饋': '在新分頁開啟使用回饋表單',
+    '填寫錯誤回報': '在新分頁開啟錯誤回報表單',
+    '方案建表': '切換到方案確認與建表畫面',
+    '回討論頁': '切換回聊天與輸入畫面',
+    '返回預覽': '收起信件修改欄，查看目前信件',
+    '送出文字回答': '記錄答案並前往下一題，最後按傳送交給 AI',
+    '收合回答卡片': '暫時收起卡片，保留本頁已填答案',
+    '逐題回答與選擇改善': '逐題選擇答案，也可以自行輸入',
+    '開啟使用說明': '查看操作說明',
+    '開啟 Google 試算表總表': '在新分頁查看已建立的總表',
+    '前往 Google 完成建表授權': '開啟 Google 建表頁，核對權限並完成建表',
+    '開啟 Apps Script 設定': '開啟 Google 設定以啟用 Apps Script API',
+    '重試建表': '再次嘗試目前任務的建表流程',
+    '重試部署': '再次嘗試部署目前任務',
+    '變更網站登入帳號': '登出目前帳號，再選擇其他 Google 帳號',
+    '關閉': '關閉這張卡片，返回原畫面',
+    '取消': '取消這次操作，返回原畫面',
+    '確定': '確認並繼續這次操作',
+    '知道了': '關閉這則提醒',
+    '登出': '登出織格，返回登入頁',
+  };
+  function describe(button) {
+    const label = button.getAttribute('aria-label') || button.textContent.trim().replace(/\s+/g, '');
+    if (button.id === 'decisionExpand') button.title = label === '收合回答卡片' ? '收合回答卡片' : '展開回答卡片，接續或修改答案';
+    else if (button.id === 'taskToggle') button.title = label === '收起側欄' ? '收起任務清單，留出更多畫面空間' : '展開任務清單與建表模式';
+    else if (hints[button.id]) button.title = hints[button.id];
+    else if (button.classList.contains('task-name')) button.title = '開啟任務：' + button.textContent;
+    else if (button.classList.contains('task-rename')) button.title = '修改這個任務的名稱';
+    else if (button.classList.contains('task-delete')) button.title = '刪除網站上的任務紀錄，Google 檔案會保留';
+    else if (button.classList.contains('account-avatar')) button.title = '查看登入帳號：' + label.replace('登入帳號 ', '');
+    else if (button.parentElement?.id === 'decisionOptions') button.title = '選擇此回答；確認前仍可更改';
+    else button.title = labels[label] || button.title || label;
+  }
+  function refresh() { document.querySelectorAll('button, a.btn, .account-menu a, .account-avatar').forEach(describe); }
+  refresh();
+  new MutationObserver(refresh).observe(document.body, {childList: true, subtree: true});
+  document.addEventListener('pointerover', event => {
+    const button = event.target.closest('button, a.btn, .account-menu a, .account-avatar');
+    if (button) describe(button);
+  });
+  let pending = null, timer = null, hint = null, hideTimer = null;
+  function cancelPending() { clearTimeout(timer); timer = null; pending = null; }
+  function hideHint() { if (hint) hint.remove(); hint = null; }
+  document.addEventListener('pointerdown', event => {
+    if (event.pointerType !== 'touch' || !event.isPrimary) return;
+    cancelPending(); hideHint();
+    const button = event.target.closest('button, a.btn, .account-menu a, .account-avatar');
+    if (!button || button.disabled) return;
+    pending = {button, id: event.pointerId, x: event.clientX, y: event.clientY};
+    timer = setTimeout(() => {
+      if (!pending || pending.button !== button) return;
+      describe(button);
+      hint = document.createElement('div');
+      hint.className = 'touch-hint'; hint.setAttribute('role', 'status');
+      hint.textContent = button.title;
+      (button.closest('dialog[open]') || document.body).appendChild(hint);
+      const rect = button.getBoundingClientRect(), box = hint.getBoundingClientRect();
+      hint.style.left = Math.max(12, Math.min(window.innerWidth - box.width - 12, rect.left + rect.width / 2 - box.width / 2)) + 'px';
+      hint.style.top = Math.max(12, rect.top - box.height - 8) + 'px';
+      window.touchHintSuppress = button;
+      clearTimeout(hideTimer); hideTimer = setTimeout(hideHint, 3500);
+    }, 600);
+  }, true);
+  document.addEventListener('pointermove', event => {
+    if (pending && event.pointerId === pending.id && Math.hypot(event.clientX - pending.x, event.clientY - pending.y) > 12) cancelPending();
+  }, true);
+  document.addEventListener('pointerup', event => {
+    if (pending && event.pointerId === pending.id) {
+      const button = pending.button;
+      cancelPending();
+      if (window.touchHintSuppress === button) setTimeout(() => { if (window.touchHintSuppress === button) window.touchHintSuppress = null; }, 800);
+    }
+  }, true);
+  document.addEventListener('pointercancel', cancelPending, true);
+  document.addEventListener('contextmenu', event => {
+    if (window.touchHintSuppress && window.touchHintSuppress.contains(event.target)) event.preventDefault();
+  }, true);
+})();
 </script>
 </body>
 </html>

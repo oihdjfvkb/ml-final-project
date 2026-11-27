@@ -81,8 +81,7 @@ function buildSharedQuick(userId, runId, ticket) {
     if (!properties.getProperty(taskKey + ':ready')) {
       book.rename(plan.config.title);
       const sheet = book.getSheetByName('資料') || book.getSheets()[0].setName('資料');
-      writeTable_(sheet, plan.config.columns, plan.rows, plan.config.mode);
-      writeStatistics_(book, plan);
+      writeMasterTable_(book, sheet, plan);
       SpreadsheetApp.flush();
       const guideKey = taskKey + ':guide';
       let guideId = properties.getProperty(guideKey);

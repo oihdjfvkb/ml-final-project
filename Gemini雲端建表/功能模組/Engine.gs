@@ -1,7 +1,7 @@
 /** JSON validation and workflow shared by the three Google Sheets modes. */
 function capabilities() {
   return {
-    quick: ['columns', 'dropdown', 'integer_range', 'count', 'average', 'remaining', 'capacity'],
+    quick: ['columns', 'dropdown', 'integer_range', 'date', 'time_parts', 'input_blocks', 'auto_sort', 'count', 'average', 'sum', 'difference', 'remaining', 'capacity'],
     submit: ['quick', 'split_by_assignee', 'email_invitation', 'confirmed_submit', 'lock_and_write_back'],
     sync: ['submit', 'one_way_scheduled_sync']
   };
@@ -144,14 +144,17 @@ function accessState_(flow, group, action, now = Date.now()) {
 }
 
 function validateConfig_(config) {
-  fieldsOnly_(config, ['mode', 'title', 'columns', 'rows', 'statistics', 'workflow'], '規格');
+  fieldsOnly_(config, ['mode', 'title', 'columns', 'rows', 'statistics', 'workflow', 'autoSort', 'statisticsPlacement', 'inputBlocks'], '規格');
+  requireThat_(config.statisticsPlacement === undefined || config.mode === 'quick' && config.statisticsPlacement === 'top', '同頁上方統計僅支援單表');
   requireThat_(Object.keys(capabilities()).includes(config.mode), '不支援的模式');
   requireThat_(typeof config.title === 'string' && config.title.trim().length > 0, '請設定表格名稱');
   requireThat_(Array.isArray(config.columns) && config.columns.length > 0 && config.columns.length <= 40, '欄位數必須在 1～40');
   const byId = new Map();
   const labels = new Set();
   config.columns.forEach((column, i) => {
-    fieldsOnly_(column, ['id', 'label', 'options', 'integer', 'dropdownRows'], '欄位');
+    fieldsOnly_(column, ['id', 'label', 'options', 'integer', 'date', 'dropdownRows', 'timeFrom'], '欄位');
+    if (column.date !== undefined) requireThat_(column.date === true && column.options === undefined && column.integer === undefined, '日期欄不可合併下拉或整數限制');
+    if (column.date) requireThat_(config.mode === 'quick', '日期欄驗證目前僅支援單表');
     requireThat_(typeof column.id === 'string' && /^[a-z][a-z0-9_]*$/.test(column.id) && !byId.has(column.id), '欄位 ID 不合法或重複');
     requireThat_(typeof column.label === 'string' && column.label.trim() !== '' && !labels.has(column.label), '欄名不可空白或重複');
     byId.set(column.id, i);
@@ -175,20 +178,64 @@ function validateConfig_(config) {
     requireThat_(Array.isArray(row) && row.length === byId.size, '資料列寬度與欄位不符');
     return row.map((value, i) => {
       requireThat_(scalar_(value), '資料列只能填文字、數字、布林或空白');
+      if (config.columns[i].date) requireThat_(isBlank_(value), '日期欄目前請在建表後填寫');
       return checkedValue_(config.columns[i], value, false);
     });
   });
+  if (config.autoSort !== undefined) {
+    const sort = config.autoSort;
+    fieldsOnly_(sort, ['column', 'ascending', 'waitFor'], '自動排序');
+    requireThat_(config.mode === 'quick' && byId.has(sort.column) && typeof sort.ascending === 'boolean', '自動排序僅支援單表且須指定欄位及方向');
+    requireThat_(Array.isArray(sort.waitFor) && sort.waitFor.every(id => byId.has(id)), '排序等待欄位不存在');
+  }
+  for (const column of config.columns) if (column.timeFrom) {
+    const source = column.timeFrom;
+    fieldsOnly_(source, ['hour', 'minute', 'period', 'periodOffsets'], '組合時間');
+    requireThat_(byId.has(source.hour) &&
+      column.date === undefined && column.options === undefined && column.integer === undefined, '組合時間欄設定無效');
+    for (const key of ['hour', 'minute', 'period']) if (source[key] !== undefined) {
+      requireThat_(byId.has(source[key]) && source[key] !== column.id && !config.columns[byId.get(source[key])].timeFrom, '時間來源須為其他原始輸入欄');
+    }
+    if (source.period !== undefined) requireThat_(source.periodOffsets && Object.keys(source.periodOffsets).length &&
+      Object.values(source.periodOffsets).every(value => value === 0 || value === 12), '時段偏移須為 0 或 12');
+    else requireThat_(source.periodOffsets === undefined, '時段對照須指定時段欄');
+    requireThat_(config.rows.every(row => isBlank_(row[byId.get(column.id)])), '組合時間欄初始值請留空');
+  }
+  if (config.inputBlocks !== undefined) {
+    requireThat_(config.mode === 'quick' && Array.isArray(config.inputBlocks) &&
+      config.inputBlocks.length >= 1 && config.inputBlocks.length <= 3, '單表可設定 1～3 個輸入區塊');
+    for (const block of config.inputBlocks) {
+      fieldsOnly_(block, ['label', 'fields', 'required', 'action'], '輸入區塊');
+      requireThat_(typeof block.label === 'string' && block.label.trim() && block.label.length <= 80 &&
+        block.action === 'append', '輸入區塊必須有名稱及可用的寫入動作');
+      requireThat_(Array.isArray(block.fields) && block.fields.length > 0 &&
+        new Set(block.fields).size === block.fields.length &&
+        block.fields.every(id => byId.has(id) && !config.columns[byId.get(id)].timeFrom),
+        '輸入區塊只能使用不重複的原始欄位');
+      requireThat_(Array.isArray(block.required) && new Set(block.required).size === block.required.length &&
+        block.required.every(id => block.fields.includes(id)), '必填欄位須在輸入區塊內');
+    }
+  }
   const statistics = config.statistics === undefined ? [] : config.statistics;
   requireThat_(Array.isArray(statistics) && statistics.length <= 30, '統計最多 30 項');
+  const priorStatistics = new Map();
   for (const stat of statistics) {
-    fieldsOnly_(stat, ['label', 'type', 'filters', 'column', 'groupBy', 'capacity'], '統計');
-    requireThat_(typeof stat.label === 'string' && stat.label.trim() && ['count', 'average', 'remaining', 'capacity'].includes(stat.type), '不支援的統計');
+    fieldsOnly_(stat, ['label', 'type', 'filters', 'column', 'groupBy', 'capacity', 'minuend', 'subtrahend'], '統計');
+    requireThat_(typeof stat.label === 'string' && stat.label.trim() && ['count', 'average', 'sum', 'difference', 'remaining', 'capacity'].includes(stat.type), '不支援的統計');
+    requireThat_(!priorStatistics.has(stat.label), '統計名稱不可重複');
+    if (stat.type === 'difference') {
+      requireThat_(!stat.filters.length && stat.groupBy === undefined && stat.column === undefined && stat.capacity === undefined, '相減統計只引用其他統計結果');
+      for (const label of [stat.minuend, stat.subtrahend]) {
+        requireThat_(priorStatistics.has(label) && priorStatistics.get(label).groupBy === undefined, '相減來源須為前面未分組的統計名稱');
+      }
+    }
+    priorStatistics.set(stat.label, stat);
     requireThat_(Array.isArray(stat.filters) && stat.filters.length <= 8, '統計條件須為陣列，最多 8 項');
     for (const filter of stat.filters) {
       fieldsOnly_(filter, ['column', 'equals'], '統計條件');
       requireThat_(byId.has(filter.column) && scalar_(filter.equals), '無效的統計條件');
     }
-    if (stat.type === 'average') requireThat_(byId.has(stat.column), '平均分數須指定資料欄');
+    if (['average', 'sum'].includes(stat.type)) requireThat_(byId.has(stat.column), '平均或加總須指定資料欄');
     if (stat.groupBy !== undefined) requireThat_(byId.has(stat.groupBy), '分組欄不存在');
     if (stat.type === 'remaining' || stat.type === 'capacity') {
       requireThat_(Number.isSafeInteger(stat.capacity) && stat.capacity >= 0, '名額必須是非負整數');
@@ -223,6 +270,8 @@ function validateConfig_(config) {
     }
     requireThat_(flow.keys.length && flow.editColumns.length && rows.length &&
       flow.required.every(id => flow.editColumns.includes(id)), '缺少配對鍵、可編輯欄或待分配資料');
+    const computedIds = new Set(config.columns.filter(column => column.timeFrom).map(column => column.id));
+    requireThat_([flow.assigneeColumn, flow.statusColumn, flow.categoryColumn, ...flow.keys, ...flow.editColumns].every(id => !computedIds.has(id)), '組合時間欄不能用於分配、配對、類別、狀態或手動填寫');
     const identity = [flow.assigneeColumn, flow.statusColumn, ...flow.keys];
     if (flow.categoryColumn !== undefined) {
       requireThat_(byId.has(flow.categoryColumn), '類別欄不存在');
@@ -299,25 +348,40 @@ function criteria_(value) {
   return '"=' + escaped + '"';
 }
 
-function statisticsPlan_(plan) {
+function statisticsPlan_(plan, firstDataRow = 2) {
   const range = id => {
     const col = columnLetter_(plan.byId.get(id));
-    return "'資料'!" + col + '2:' + col;
+    return "'資料'!" + col + firstDataRow + ':' + col;
   };
   const output = [];
+  const resultRows = new Map();
   for (const stat of plan.config.statistics || []) {
+    if (stat.type === 'difference') {
+      const left = resultRows.get(stat.minuend);
+      const right = resultRows.get(stat.subtrahend);
+      requireThat_(left !== undefined && right !== undefined, '找不到相減來源');
+      output.push([stat.label, '', '=C' + left + '-C' + right]);
+      resultRows.set(stat.label, output.length + 1);
+      continue;
+    }
+    if (stat.groupBy === undefined) resultRows.set(stat.label, output.length + 2);
     if (stat.type === 'capacity') {
       output.push([stat.label, '', '=' + stat.capacity]);
       continue;
     }
-    const groups = stat.groupBy === undefined ? [null] :
-      [...new Set(plan.rows.map(row => row[plan.byId.get(stat.groupBy)]).filter(v => !isBlank_(v)))];
+    const groupIndex = plan.byId.get(stat.groupBy);
+    const groups = stat.groupBy === undefined ? [null] : [...new Set([
+      ...(plan.config.columns?.[groupIndex]?.options || []),
+      ...plan.rows.map(row => row[groupIndex]).filter(value => !isBlank_(value)),
+    ])];
     for (const group of groups) {
       const filters = [...stat.filters];
       if (stat.groupBy !== undefined) filters.push({column: stat.groupBy, equals: group});
       const args = filters.map(f => range(f.column) + ',' + criteria_(f.equals));
-      const count = args.length ? 'COUNTIFS(' + args.join(',') + ')' : "COUNTA('資料'!A2:A)";
+      const count = args.length ? 'COUNTIFS(' + args.join(',') + ')' : "COUNTA('資料'!A" + firstDataRow + ":A)";
       let expression = count;
+      if (stat.type === 'sum') expression = args.length ?
+        'SUMIFS(' + [range(stat.column), ...args].join(',') + ')' : 'SUM(' + range(stat.column) + ')';
       if (stat.type === 'remaining') expression = 'MAX(0,' + stat.capacity + '-' + count + ')';
       if (stat.type === 'average') {
         const avg = args.length ? 'AVERAGEIFS(' + [range(stat.column), ...args].join(',') + ')' :

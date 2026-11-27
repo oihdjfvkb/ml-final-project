@@ -1,6 +1,7 @@
 """為既有設定規格補充用途，供模型理解欄位。"""
 
 from copy import deepcopy
+from keywords import SINGLE_TABLE_FEATURES, STATISTIC_DESCRIPTIONS, STATISTICS_DESCRIPTION
 
 
 def describe_keywords(schema):
@@ -12,7 +13,10 @@ def describe_keywords(schema):
         'title': '試算表名稱。',
         'columns': '試算表欄位，順序決定欄位排列。',
         'rows': '初始資料列，依 columns 順序排列；未提供資料時使用空陣列。',
-        'statistics': '需要產生的統計項目。',
+        'statistics': STATISTICS_DESCRIPTION,
+        'statisticsPlacement': SINGLE_TABLE_FEATURES['statisticsPlacement'],
+        'inputBlocks': SINGLE_TABLE_FEATURES['inputBlocks'],
+        'autoSort': SINGLE_TABLE_FEATURES['autoSort'],
         'workflow': '分表、送出及回寫設定；quick 不使用此項。',
     }
     for key, description in descriptions.items():
@@ -23,6 +27,8 @@ def describe_keywords(schema):
         'label': '表格顯示的欄位名稱。',
         'options': '使用者明確要求或核准的下拉選項；一般自由輸入欄位省略。',
         'dropdownRows': '只適用於有 options 的欄位。data 只套已有資料列，沒有資料列時不套；sheet 套目前整欄（不含標題）。未指定時單表預設 sheet，分表模式預設 data。',
+        'date': SINGLE_TABLE_FEATURES['date'] + '設 true 啟用，不可與 options、integer 併用。',
+        'timeFrom': SINGLE_TABLE_FEATURES['timeFrom'],
         'integer': '限制輸入整數的最小值與最大值，例如 [0, 100]。',
     }.items():
         if key in column:
@@ -30,9 +36,11 @@ def describe_keywords(schema):
     statistic = properties['statistics']['items']['properties']
     for key, description in {
         'label': '顯示的統計名稱。',
-        'type': 'count 計算資料筆數；average 計算欄位平均；remaining 計算剩餘名額；capacity 獨立顯示固定總名額。',
-        'column': 'average 要計算平均的來源欄位 ID。',
-        'groupBy': '依指定欄位 ID 分組，使用建表時已有的非空白分組值。沒有分組需求時省略。',
+        'type': '\n'.join(f'{name}：{description}' for name, description in STATISTIC_DESCRIPTIONS.items()),
+        'column': 'average 或 sum 要計算的來源欄位 ID。',
+        'minuend': 'difference 的被減數：前面未分組的統計名稱。',
+        'subtrahend': 'difference 的減數：前面未分組的統計名稱。',
+        'groupBy': '依指定欄位 ID 分組，使用該欄下拉選項與初始資料中的非空白值。沒有分組需求時省略。',
         'filters': '等值篩選條件，可與分組合用。多個條件需同時成立，無篩選條件用空陣列。',
         'capacity': 'remaining 和 capacity 使用的總名額，必須是非負整數。capacity 類型不分組，filters 為空。',
     }.items():
