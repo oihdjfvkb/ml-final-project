@@ -277,6 +277,9 @@
       <p style="color:var(--muted);">登入後系統將自動隔離您的任務紀錄，並直接把試算表建立在您的 Google 雲端硬碟中。</p>
       <p class="account-warning"><strong>⚠ 注意</strong><br>登入及開啟 Google 建表頁時，請使用同一個帳號。若 Google 網頁右上角顯示不同帳號，請在 Google 網頁切換。</p>
       <a href="/login" class="btn" style="margin-top:10px;">使用 Google 帳號登入</a>
+      <div class="alert" style="text-align:left; white-space:normal; margin-top:16px;">
+        <strong>手機畫面太小？</strong><br>請開啟瀏覽器選單，取消「電腦版網站」或「桌面版網站」，再重新整理。
+      </div>
       <div class="feedback-actions" style="justify-content:center; margin-top:16px;">
         <button type="button" class="btn btn-outline" onclick="document.getElementById('helpDialog').showModal()">使用說明</button>
         <button type="button" class="btn btn-outline" onclick="document.getElementById('updatesDialog').showModal()">更新修復</button>
@@ -400,14 +403,6 @@
     <button type="button" class="btn" id="messageConfirm" onclick="byId('messageDialog').close('confirm')">確定</button>
     <button type="button" class="btn btn-outline" id="messageCancel" onclick="byId('messageDialog').close('cancel')">取消</button>
   </div>
-</dialog>
-
-<dialog id="mobileLayoutDialog" aria-labelledby="mobileLayoutTitle">
-  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
-  <h2 id="mobileLayoutTitle">切換手機版畫面</h2>
-  <p>偵測到你可能使用手機，但畫面可能以電腦版顯示，文字會比較小。</p>
-  <p>請開啟瀏覽器的選單（通常是右上角 ⋮），取消勾選「電腦版網站」或「桌面版網站」，再重新整理。不同瀏覽器的名稱可能不同。</p>
-  <button type="button" class="btn" onclick="document.getElementById('mobileLayoutDialog').close()">知道了</button>
 </dialog>
 
 <script>
@@ -1083,6 +1078,13 @@ layoutWorkspace();
 refreshTaskList().catch(error => { byId('taskList').textContent = error.message; });
 </script>
 {% endif %}
+<dialog id="mobileLayoutDialog" aria-labelledby="mobileLayoutTitle">
+  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+  <h2 id="mobileLayoutTitle">切換手機版畫面</h2>
+  <p>偵測到你可能使用手機，但畫面可能以電腦版顯示，文字會比較小。</p>
+  <p>請開啟瀏覽器的選單（通常是右上角 ⋮），取消勾選「電腦版網站」或「桌面版網站」，再重新整理。不同瀏覽器的名稱可能不同。</p>
+  <button type="button" class="btn" onclick="document.getElementById('mobileLayoutDialog').close()">知道了</button>
+</dialog>
 <dialog id="helpDialog" aria-labelledby="helpTitle">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
   <h2 id="helpTitle">使用說明</h2>
@@ -1135,7 +1137,7 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
 (() => {
   const mobile = navigator.userAgentData?.mobile === true || /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent);
   const narrowTouchScreen = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600;
-  if ((mobile || narrowTouchScreen) && window.innerWidth > 980) {
+  if (document.getElementById('workspace') && (mobile || narrowTouchScreen) && window.innerWidth >= 980) {
     document.getElementById('mobileLayoutDialog').showModal();
   }
 })();
