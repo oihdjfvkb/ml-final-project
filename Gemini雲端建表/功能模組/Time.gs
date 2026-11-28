@@ -18,6 +18,7 @@ function timeFormula_(columns, source, row) {
 }
 
 function writeTimeColumns_(sheet, columns, firstDataRow, rowCount) {
+  if (columns.some(c => c.calculation)) writeCalculationColumns_(sheet, columns, firstDataRow, rowCount);
   const count = rowCount === undefined ? sheet.getMaxRows() - firstDataRow + 1 : rowCount;
   if (count < 1) return;
   columns.forEach((column, index) => {

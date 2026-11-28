@@ -152,7 +152,7 @@ function validateConfig_(config) {
   const byId = new Map();
   const labels = new Set();
   config.columns.forEach((column, i) => {
-    fieldsOnly_(column, ['id', 'label', 'options', 'integer', 'date', 'dropdownRows', 'timeFrom'], '欄位');
+    fieldsOnly_(column, ['id', 'label', 'options', 'integer', 'date', 'dropdownRows', 'timeFrom', 'calculation'], '欄位');
     if (column.date !== undefined) requireThat_(column.date === true && column.options === undefined && column.integer === undefined, '日期欄不可合併下拉或整數限制');
     if (column.date) requireThat_(config.mode === 'quick', '日期欄驗證目前僅支援單表');
     requireThat_(typeof column.id === 'string' && /^[a-z][a-z0-9_]*$/.test(column.id) && !byId.has(column.id), '欄位 ID 不合法或重複');
@@ -188,13 +188,28 @@ function validateConfig_(config) {
     requireThat_(config.mode === 'quick' && byId.has(sort.column) && typeof sort.ascending === 'boolean', '自動排序僅支援單表且須指定欄位及方向');
     requireThat_(Array.isArray(sort.waitFor) && sort.waitFor.every(id => byId.has(id)), '排序等待欄位不存在');
   }
+  config.columns.forEach((column, index) => {
+    if (!column.calculation) return;
+    const c = column.calculation;
+    fieldsOnly_(c, ['op','args','onError'], '運算');
+    const ops = ['add','subtract','multiply','divide','percent','eq','ne','gt','gte','lt','lte','if','abs','round','min','max','and','or','not'];
+    requireThat_(ops.includes(c.op) && Array.isArray(c.args), '運算設定無效');
+    const expected = c.op === 'if' ? 3 : ['abs','not'].includes(c.op) ? 1 : 2;
+    requireThat_(['min','max','and','or'].includes(c.op) ? c.args.length >= 2 && c.args.length <= 8 : c.args.length === expected, '運算參數數量不符');
+    requireThat_(c.onError === undefined || ['blank','zero'].includes(c.onError), '錯誤處理無效');
+    for (const a of c.args) {
+      fieldsOnly_(a, ['column','value'], '運算參數');
+      requireThat_(Object.keys(a).length === 1 && (a.column ? byId.has(a.column) && byId.get(a.column) < index : a.value !== null && scalar_(a.value)), '運算只能引用前面欄位或常數');
+    }
+    requireThat_(!column.timeFrom && !column.date && !column.options && !column.integer && config.rows.every(r => isBlank_(r[index])), '運算欄不可混用驗證或初始值');
+  });
   for (const column of config.columns) if (column.timeFrom) {
     const source = column.timeFrom;
     fieldsOnly_(source, ['hour', 'minute', 'period', 'periodOffsets'], '組合時間');
     requireThat_(byId.has(source.hour) &&
       column.date === undefined && column.options === undefined && column.integer === undefined, '組合時間欄設定無效');
     for (const key of ['hour', 'minute', 'period']) if (source[key] !== undefined) {
-      requireThat_(byId.has(source[key]) && source[key] !== column.id && !config.columns[byId.get(source[key])].timeFrom, '時間來源須為其他原始輸入欄');
+      requireThat_(byId.has(source[key]) && source[key] !== column.id && !config.columns[byId.get(source[key])].timeFrom && !config.columns[byId.get(source[key])].calculation, '時間來源須為其他原始輸入欄');
     }
     if (source.period !== undefined) requireThat_(source.periodOffsets && Object.keys(source.periodOffsets).length &&
       Object.values(source.periodOffsets).every(value => value === 0 || value === 12), '時段偏移須為 0 或 12');
@@ -210,7 +225,7 @@ function validateConfig_(config) {
         block.action === 'append', '輸入區塊必須有名稱及可用的寫入動作');
       requireThat_(Array.isArray(block.fields) && block.fields.length > 0 &&
         new Set(block.fields).size === block.fields.length &&
-        block.fields.every(id => byId.has(id) && !config.columns[byId.get(id)].timeFrom),
+        block.fields.every(id => byId.has(id) && !config.columns[byId.get(id)].timeFrom && !config.columns[byId.get(id)].calculation),
         '輸入區塊只能使用不重複的原始欄位');
       requireThat_(Array.isArray(block.required) && new Set(block.required).size === block.required.length &&
         block.required.every(id => block.fields.includes(id)), '必填欄位須在輸入區塊內');
@@ -270,7 +285,7 @@ function validateConfig_(config) {
     }
     requireThat_(flow.keys.length && flow.editColumns.length && rows.length &&
       flow.required.every(id => flow.editColumns.includes(id)), '缺少配對鍵、可編輯欄或待分配資料');
-    const computedIds = new Set(config.columns.filter(column => column.timeFrom).map(column => column.id));
+    const computedIds = new Set(config.columns.filter(column => column.timeFrom || column.calculation).map(column => column.id));
     requireThat_([flow.assigneeColumn, flow.statusColumn, flow.categoryColumn, ...flow.keys, ...flow.editColumns].every(id => !computedIds.has(id)), '組合時間欄不能用於分配、配對、類別、狀態或手動填寫');
     const identity = [flow.assigneeColumn, flow.statusColumn, ...flow.keys];
     if (flow.categoryColumn !== undefined) {

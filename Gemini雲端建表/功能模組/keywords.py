@@ -110,7 +110,13 @@ WORKFLOW = object_spec({
     "accessWindows": ACCESS_WINDOW_SCHEMA,
     "invitation": INVITATION,
 }, ("assigneeColumn", "keys", "editColumns", "required", "statusColumn"))
+CALCULATION = object_spec({
+    "op": {"enum": ["add", "subtract", "multiply", "divide", "percent", "eq", "ne", "gt", "gte", "lt", "lte", "if", "abs", "round", "min", "max", "and", "or", "not"]},
+    "args": array_spec({"oneOf": [object_spec({"column": COLUMN_ID}, ("column",)), object_spec({"value": {"type": ["string", "number", "boolean"]}}, ("value",))]}, minItems=1, maxItems=8),
+    "onError": {"enum": ["blank", "zero"]},
+}, ("op", "args"))
 COLUMN = object_spec({
+    "calculation": CALCULATION,
     "id": COLUMN_ID,
     "label": {**TEXT, "minLength": 1},
     "options": array_spec({**TEXT, "minLength": 1}, minItems=1, maxItems=50, uniqueItems=True),
@@ -185,11 +191,21 @@ def validate_keywords(config):
     if any(len(row) != len(ids) for row in config["rows"]):
         raise ValueError("資料列的值數量與欄位數不符")
     for index, column in enumerate(config['columns']):
+        if 'calculation' in column:
+            calc = column['calculation']; args = calc['args']; op = calc['op']
+            expected = 3 if op == 'if' else 1 if op in ('abs', 'not') else 2
+            if (len(args) != expected and op not in ('min', 'max', 'and', 'or')) or (op in ('min', 'max', 'and', 'or') and len(args) < 2):
+                raise ValueError('運算參數數量不符')
+            prior = {c['id'] for c in config['columns'][:index]}
+            if any(a.get('column') not in prior for a in args if 'column' in a):
+                raise ValueError('運算只能引用前面已定義的欄位，避免循環或不存在的來源')
+            if any(k in column for k in ('timeFrom', 'date', 'options', 'integer')) or any(row[index] not in (None, '') for row in config['rows']):
+                raise ValueError('運算欄不可混用驗證，初始值請留空')
         if 'timeFrom' in column:
             source = column['timeFrom']
             references = [source[key] for key in ('hour', 'minute', 'period') if key in source]
             by_id = {item['id']: item for item in config['columns']}
-            if (any(key not in ids or key == column['id'] or 'timeFrom' in by_id[key] for key in references)
+            if (any(key not in ids or key == column['id'] or 'timeFrom' in by_id[key] or 'calculation' in by_id[key] for key in references)
                     or any(key in column for key in ('date', 'options', 'integer'))):
                 raise ValueError('組合時間須引用原始輸入欄且不可混用其他驗證')
             if any(row[index] is not None and row[index] != '' for row in config['rows']):
@@ -208,7 +224,7 @@ def validate_keywords(config):
     if "inputBlocks" in config:
         if config["mode"] != "quick":
             raise ValueError("輸入區塊目前僅支援單表")
-        calculated = {column["id"] for column in config["columns"] if "timeFrom" in column}
+        calculated = {column["id"] for column in config["columns"] if "timeFrom" in column or "calculation" in column}
         for block in config["inputBlocks"]:
             if not block["label"].strip() or set(block["fields"]) - (ids - calculated):
                 raise ValueError("輸入區塊須有名稱，且只能引用原始欄位")
@@ -216,7 +232,7 @@ def validate_keywords(config):
                 raise ValueError("必填欄位須在輸入區塊內")
 
     flow = config.get("workflow", {})
-    computed = {column["id"] for column in config["columns"] if "timeFrom" in column}
+    computed = {column["id"] for column in config["columns"] if "timeFrom" in column or "calculation" in column}
     if computed.intersection([flow.get("assigneeColumn"), flow.get("statusColumn"), flow.get("categoryColumn"), *flow.get("keys", []), *flow.get("editColumns", [])]):
         raise ValueError("組合時間欄不能用於分配、配對、類別、狀態或手動填寫")
     for key in ("assigneeColumn", "statusColumn", "categoryColumn"):

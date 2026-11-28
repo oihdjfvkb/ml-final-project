@@ -56,21 +56,21 @@ function appendInputRecord_(sheet, spec, record, pendingKey, inputRow) {
     const count = sheet.getLastRow() - firstDataRow + 1;
     const existing = count > 0 ? sheet.getRange(firstDataRow, 1, count, columns.length).getValues() : [];
     let row = existing.length - 1;
-    while (row >= 0 && existing[row].every((value, index) => columns[index].timeFrom || value === '')) row--;
+    while (row >= 0 && existing[row].every((value, index) => (columns[index].timeFrom || columns[index].calculation) || value === '')) row--;
     pending = {row: firstDataRow + row + 1, fingerprint, inputRow};
   }
   const row = pending.row;
   if (row > sheet.getMaxRows()) sheet.insertRowsAfter(sheet.getMaxRows(), row - sheet.getMaxRows());
   const destination = sheet.getRange(row, 1, 1, columns.length);
-  const current = destination.getValues()[0].map((value, i) => columns[i].timeFrom ? '' : value);
+  const current = destination.getValues()[0].map((value, i) => (columns[i].timeFrom || columns[i].calculation) ? '' : value);
   const formulas = destination.getFormulas()[0];
-  requireThat_(formulas.every((value, i) => !value || columns[i].timeFrom),
+  requireThat_(formulas.every((value, i) => !value || columns[i].timeFrom || columns[i].calculation),
     '提交位置已有其他公式，請核對下方明細');
   if (saved && digest(current) === fingerprint) return row;
   requireThat_(current.every(value => value === ''), '提交位置已有其他資料，請核對下方明細');
   columns.forEach((column, i) => applyColumnValidation_(sheet, column, i, row, 1));
   if (!saved) saveJson_(pendingKey, pending);
-  destination.setValues([record.map((value, i) => columns[i].timeFrom ?
+  destination.setValues([record.map((value, i) => columns[i].calculation ? calculationFormula_(columns, columns[i].calculation, row) : columns[i].timeFrom ?
     timeFormula_(columns, columns[i].timeFrom, row) : literalCell_(value))]);
   SpreadsheetApp.flush();
   return row;

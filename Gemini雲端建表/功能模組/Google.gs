@@ -134,7 +134,7 @@ function writeMasterTable_(book, sheet, plan) {
   const headerRow = inputStart + 4 * (config.inputBlocks?.length || 0);
   writeTable_(sheet, config.columns, plan.rows, config.mode, headerRow);
   writeStatistics_(book, plan, statisticsCount ? sheet : undefined, headerRow + 1);
-  if (config.columns.some(column => column.timeFrom)) writeTimeColumns_(sheet, config.columns, headerRow + 1, config.mode === 'quick' ? undefined : plan.rows.length);
+  if (config.columns.some(column => column.timeFrom || column.calculation)) writeTimeColumns_(sheet, config.columns, headerRow + 1, config.mode === 'quick' ? undefined : plan.rows.length);
   if (config.autoSort) installAutoSort_(book, sheet, config, headerRow + 1);
   if (config.inputBlocks?.length) writeInputBlocks_(book, sheet, config, inputStart, headerRow + 1);
 }
@@ -442,7 +442,7 @@ function readGroup_(config, sheets, {allowEditableFormulas = false} = {}) {
     const range = tab.sheet.getRange(2, 1, tab.rows, config.columns.length);
     const formulas = range.getFormulas();
     requireThat_(formulas.every((row, rowIndex) => row.every((value, index) =>
-      value === '' ? !config.columns[index].timeFrom : (config.columns[index].timeFrom ?
+      value === '' ? !(config.columns[index].timeFrom || config.columns[index].calculation) : (config.columns[index].calculation ? value === calculationFormula_(config.columns, config.columns[index].calculation, rowIndex + 2) : config.columns[index].timeFrom ?
         value === timeFormula_(config.columns, config.columns[index].timeFrom, rowIndex + 2) :
         editable.has(config.columns[index].id)))), '填寫區的公式遭修改或含不允許的公式');
     return range.getValues();

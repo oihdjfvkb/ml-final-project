@@ -61,8 +61,6 @@ def provision_project(state, save, client_file=None, recover_script_id=None, *, 
     legacy_title = "Gemini 建表 " + state["runId"]
     title = saved.get("title") or (legacy_title if saved.get("status") == "pending" else
                                   state.get("fileTitle") or (state.get("config") or {}).get("title") or "織格 WeaveSheet")
-    if not saved:
-        title = "織格 WeaveSheet"
     if saved.get("scriptId"):
         if recover_script_id and recover_script_id != saved["scriptId"]:
             raise ValueError("此任務已記住另一個專案 ID")

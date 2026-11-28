@@ -11,13 +11,13 @@ from google_auth_oauthlib.flow import Flow
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE / "功能模組"))
 
-from cloud import MANAGEMENT_SCOPES, SCRIPT_SCOPES
+from cloud import MANAGEMENT_SCOPES
 
 WEB_CLIENT_FILE = HERE / "oauth-web.json"
 TOKEN_DIR = HERE / "tokens"
 ALLOWED_EMAILS_FILE = HERE / "allowed-emails.local.txt"
 IDENTITY_SCOPES = ["openid", "https://www.googleapis.com/auth/userinfo.email"]
-WEB_SCOPES = list(dict.fromkeys(MANAGEMENT_SCOPES + SCRIPT_SCOPES + IDENTITY_SCOPES))
+WEB_SCOPES = list(dict.fromkeys(MANAGEMENT_SCOPES + IDENTITY_SCOPES))
 
 
 class WebsiteAccessDenied(Exception):

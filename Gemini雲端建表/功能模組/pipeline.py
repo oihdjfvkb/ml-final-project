@@ -85,7 +85,7 @@ function createGeneratedSpreadsheet() {{
   return resumeGeneratedJob_({json.dumps(key)}, JSON.parse({literal}));
 }}
 """
-    source = "\n\n".join((PROTOTYPE / filename).read_text(encoding="utf-8") for filename in ("Engine.gs", "Google.gs", "AutoSort.gs", "Time.gs", "InputBlocks.gs"))
+    source = "\n\n".join((PROTOTYPE / filename).read_text(encoding="utf-8") for filename in ("Engine.gs", "Google.gs", "AutoSort.gs", "Time.gs", "Calculations.gs", "InputBlocks.gs"))
     initialization = (HERE / "初始化.gs").read_text(encoding="utf-8")
     (directory / "Code.gs").write_text(source + "\n\n" + initialization + entry, encoding="utf-8")
     return directory

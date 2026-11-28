@@ -17,22 +17,44 @@ function doGet(event) {
     .replace(/</g, '\\u003c');
   return HtmlService.createHtmlOutput(`
     <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <style>
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      body { margin: 0; padding: 28px 16px; background: #f4f3e9; color: #253e32; font-family: system-ui, -apple-system, "Microsoft JhengHei", sans-serif; line-height: 1.65; }
+      main { max-width: 720px; margin: 0 auto; padding: 28px; background: #fffdf7; border: 1px solid #d0ddc9; border-radius: 14px; box-shadow: 0 3px 14px #243e3212; }
+      .brand { margin: 0 0 6px; color: #38624a; font-size: .95rem; font-weight: 700; }
+      h1 { margin: 0 0 16px; font-size: 1.5rem; }
+      h2 { margin: 26px 0 10px; font-size: 1.1rem; }
+      #status { padding: 14px 16px; background: #e8f0e2; border-left: 5px solid #527a52; border-radius: 6px; overflow-wrap: anywhere; }
+      progress { width: 100%; height: 12px; accent-color: #38624a; }
+      #waiting, #revisionHint { color: #566b5b; }
+      button, .action { display: inline-block; border: 1px solid #38624a; border-radius: 7px; padding: 9px 16px; background: #38624a; color: white; font: inherit; text-decoration: none; cursor: pointer; }
+      button:hover, .action:hover { background: #294d39; }
+      #guideFile { background: #985d46; border-color: #985d46; overflow-wrap: anywhere; }
+      #guideFile:hover { background: #784432; }
+      #revisionHint { padding: 12px; background: #eef3e9; border-radius: 6px; }
+      @media (max-width: 480px) { body { padding: 16px 10px; } main { padding: 20px 16px; } }
+    </style>
+    <main>
+    <p class="brand">織格 WeaveSheet</p>
     <h1>建立試算表</h1>
     <p id="status" role="status">正在建立表格…</p>
     <progress id="progress" aria-label="初始化進度"></progress>
     <p id="waiting">請勿關閉此頁面。已等待 0 秒。</p>
-    <a id="master" target="_blank" rel="noopener" hidden>開啟總表</a>
+    <a id="master" class="action" target="_blank" rel="noopener" hidden>開啟總表</a>
     <section id="completed" hidden>
       <p>請先保留此頁和建表助手。開啟總表，確認欄位、分表及操作是否符合需求。</p>
       <button id="revise">重新修改</button>
       <p id="revisionHint" hidden>回到建表助手，輸入要調整的內容，再點「送出回覆或提問」，確認後規劃新版。網頁版也可按「重新修改」。原表會保留，已填資料不會自動搬到新版。</p>
       <h2>使用說明</h2>
-      <a id="guideFile" target="_blank" rel="noopener"></a>
+      <a id="guideFile" class="action" target="_blank" rel="noopener"></a>
       <p id="oldFiles" hidden>你選擇清理上一版。核對新版及舊檔清單後，即可將舊檔移到垃圾桶。
         <a id="oldCleanup" target="_blank" rel="noopener">查看舊檔並選擇</a>
       </p>
     </section>
     <button id="retry" hidden>重試建表</button>
+    </main>
     <script>
       const localCallback = ${callbackJson};
       const status = document.getElementById('status');

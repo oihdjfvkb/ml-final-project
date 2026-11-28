@@ -41,6 +41,8 @@
     .btn-success { background: #3f6946; }
     .btn-clay { background: #89573d; }
     .btn-clay:hover { background: #70452f; }
+    .btn-clay-outline { background: transparent; color: #89573d; border: 1px solid #89573d; }
+    .btn-clay-outline:hover { background: #89573d12; color: #70452f; }
     .completion-actions { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin-top: 16px; }
     .completion-actions .btn { margin: 0; }
     .completion-actions p { margin: 0; }
@@ -278,6 +280,10 @@
     #templateDialog > :not(#templateGrid) { flex-shrink: 0; }
     #templateGrid { min-height: 0; overflow-y: auto; flex: 1; padding-right: 8px; }
     .template-footer { padding-top: 16px; margin-top: 8px; }
+    #updatesDialog { max-height: 88vh; max-height: 88dvh; overflow: hidden; box-sizing: border-box; }
+    #updatesDialog[open] { display: flex; flex-direction: column; }
+    #updatesContent { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding-right: 8px; }
+    .updates-footer { flex-shrink: 0; padding-top: 16px; margin-top: 8px; }
     .template-card:last-child { border-bottom: 0; }
     .template-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
     .template-filters button[aria-pressed="true"] { background: var(--primary, #315b41); color: white; }
@@ -304,8 +310,16 @@
       .template-card > button:not(.template-preview) { justify-self: start; }
     }
     .dialog-brand { display: block; width: 32px; height: 32px; margin-bottom: 12px; }
+    .limited-project > :not(h3):not(#planArea) { display: none !important; }
+    .decision-heading { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
+    .decision-heading .dialog-brand { margin: 0; flex: 0 0 32px; }
+    .decision-heading h2 { margin: 0; font-size: 1.1rem; }
     #messageText { white-space: pre-wrap; overflow-wrap: anywhere; }
     .feedback-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+    #capabilitiesDialog details { margin: 10px 0; }
+    #capabilitiesDialog details details { margin-left: 1.4rem; padding-left: 0.7rem; border-left: 1px solid var(--border); }
+    #capabilitiesDialog details > p { margin: 10px 0 14px 1.2rem; }
+    #capabilitiesDialog summary { cursor: pointer; }
     #feedbackOptOut { margin: 14px 0 0; }
   </style>
 </head>
@@ -335,7 +349,7 @@
       </div>
       <div class="feedback-actions" style="justify-content:center; margin-top:16px;">
         <button type="button" class="btn btn-outline" onclick="document.getElementById('helpDialog').showModal()">使用說明</button>
-        <button type="button" class="btn btn-outline" onclick="document.getElementById('updatesDialog').showModal()">更新修復</button>
+        <button type="button" class="btn btn-outline" onclick="openUpdatesDialog()">更新修復</button>
       </div>
     </div>
   </div>
@@ -345,7 +359,8 @@
       <button type="button" class="btn rail-square" id="newTaskButton" aria-label="新增任務" onclick="newTask()"><span>新增</span><span>任務</span></button>
       <button type="button" class="btn btn-outline rail-square" id="taskToggle" aria-controls="taskSidebar" aria-expanded="true" aria-label="收起側欄" onclick="toggleTaskSidebar()"><span id="taskToggleVerb">收起</span><span>側欄</span></button>
       <button type="button" class="btn btn-outline rail-square" style="margin-top:var(--rail-button-size)" aria-label="開啟使用說明" onclick="document.getElementById('helpDialog').showModal()"><span>使用</span><span>說明</span></button>
-      <button type="button" class="btn btn-outline rail-square" aria-label="查看更新修復" onclick="document.getElementById('updatesDialog').showModal()"><span>更新</span><span>修復</span></button>
+      <button type="button" class="btn btn-clay-outline rail-square" aria-label="查看支援功能" onclick="document.getElementById('capabilitiesDialog').showModal()"><span>支援</span><span>功能</span></button>
+      <button type="button" class="btn btn-outline rail-square" aria-label="查看更新修復" onclick="openUpdatesDialog()"><span>更新</span><span>修復</span></button>
       <div class="rail-footer">
         <a href="{{ feedback_url }}" class="btn btn-outline rail-square feedback-link" aria-label="填寫使用回饋" target="_blank" rel="noopener noreferrer"><span>使用</span><span>回饋</span><span class="feedback-sparkles" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></a>
         <a href="{{ bug_report_url }}" class="btn btn-outline rail-square" aria-label="填寫錯誤回報" target="_blank" rel="noopener noreferrer"><span>錯誤</span><span>回報</span></a>
@@ -381,9 +396,11 @@
       <div class="conversation">
         <div class="chat-frame"><div class="chat-box" id="chatLog">請在下方輸入想建立的試算表需求...</div>
         <button type="button" id="decisionExpand" hidden class="btn" aria-label="展開回答卡片" title="展開回答卡片" onclick="toggleDecisions()">＋</button></div>
-        <section id="decisionDialog" hidden aria-labelledby="decisionTitle" style="background:#eef3e9;border:1px solid var(--border);border-radius:0 0 10px 10px;padding:12px;margin:0;height:35vh;overflow:auto">
-  <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
-  <h2 id="decisionTitle">確認需求</h2>
+        <section id="decisionDialog" hidden aria-labelledby="decisionTitle" style="background:#eef3e9;border:1px solid var(--border);border-radius:0 0 10px 10px;padding:12px;margin:0;box-sizing:border-box;max-height:50vh;max-height:50dvh;overflow:auto">
+  <div class="decision-heading">
+    <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
+    <h2 id="decisionTitle">確認需求</h2>
+  </div>
   <p id="decisionQuestion"></p>
   <div id="decisionOptions" class="feedback-actions"></div>
   <label for="decisionCustom">不在選項中？自行輸入</label>
@@ -440,6 +457,25 @@
     </section>
   </main>
 
+<dialog id="capabilitiesDialog" aria-labelledby="capabilitiesTitle">
+  <h2 id="capabilitiesTitle">支援功能</h2>
+  <p>依建表模式與功能選擇展開說明。功能可以互相組合；若需求超出範圍，請先確認限制再建表。</p>
+  <details><summary>單表建置</summary><p>建立一份由自己或單一窗口維護的試算表，適合記帳、經費及庫存紀錄。</p>
+    <details><summary>輸入與整理</summary><p>文字、日期驗證、下拉選單、整數範圍；可在明細上方建立 1～3 個輸入區塊，勾選後新增一筆。自動排序可依一欄升降冪，等待指定欄填妥後排序。多人共用輸入區需逐筆操作。</p></details>
+    <details><summary>版面</summary><p>統計可放在同頁上方，或獨立統計分頁；輸入區塊接在統計下方，明細在其後。</p></details>
+  </details>
+  <details><summary>分表填寫與回收</summary><p>依負責人信箱分檔、可依類別分頁，固定欄位保護、指定可填欄位及必填驗證。</p>
+    <details><summary>管理流程</summary><p>總表可預覽及確認寄送個別或批次邀請；分享分表、確認送出及回寫、退回補正、額外鎖定、管理填寫與送出時間。可選擇啟用定時同步。單表輸入區、自動排序與同頁上方統計目前未接入分表。</p></details>
+  </details>
+  <details><summary>共用運算模組</summary>
+    <details><summary>同列計算</summary><p>加、減、乘、除、比值顯示百分比、絕對值、四捨五入、最大最小值。可引用先前欄位再串接新的計算欄，例如數量×單價，再加費用。</p></details>
+    <details><summary>條件與錯誤處理</summary><p>等於、不等於、大於、小於及含等號比較；AND／OR／NOT 與 IF 條件選擇。任何引用欄空白時結果留空；除零等錯誤預設留空，可明確選擇改為零。計算欄由公式產生，不列為手動填寫或配對欄。</p></details>
+    <details><summary>統計與時間</summary><p>筆數、平均、加總、剩餘及固定名額；可依一欄分組及多欄等值篩選。兩個未分組統計可相減。時間可組合時、分與時段。分組清單建表後不自動擴充。</p></details>
+  </details>
+  <details><summary>目前限制</summary><p>不提供任意程式或任意公式執行、逐筆累積成本或完整持倉引擎、自動股價及匯率串接。新版建表會另建檔案，舊資料不自動搬移；成功建立不等於所有情境都已驗證。</p></details>
+  <button class="btn btn-outline" type="button" onclick="document.getElementById('capabilitiesDialog').close()">關閉</button>
+</dialog>
+
 <dialog id="templateDialog" aria-labelledby="templateTitle">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
   <h2 id="templateTitle">織格範本</h2>
@@ -485,7 +521,7 @@
     <a href="{{ feedback_url }}" class="btn" target="_blank" rel="noopener noreferrer" onclick="openFeedbackForm()">填寫使用回饋</a>
     <button type="button" id="feedbackClose" class="btn btn-outline" onclick="dismissFeedbackReminder()">關閉</button>
   </div>
-  <label id="feedbackOptOut"><input type="checkbox" id="feedbackDisable" onchange="if (this.checked) dismissFeedbackReminder(false)" /> 不再顯示回饋提醒</label>
+  <label id="feedbackOptOut"><input type="checkbox" id="feedbackDisable" /> 不再顯示回饋提醒</label>
   <p id="feedbackError" role="status" hidden></p>
 </dialog>
 
@@ -970,6 +1006,7 @@ async function replyTask() {
   const message = [text, answers].filter(Boolean).join('\n\n');
   const completed = currentTask?.canCreateRevision === true;
   clearSentPrompt(input, text);
+  byId('decisionSendHint').hidden = true;
   if (await sendReply(message, completed ? 'AI 正在回答問題…' : 'AI 正在更新方案…')) {
     const lastReply = currentTask?.postBuildChat?.at(-1);
     if (currentTask?.canCreateRevision && lastReply?.revisionRequested === true) await reviseTask(text);
@@ -1118,14 +1155,15 @@ function updateDecisionSendHint() {
 function saveDecision() {}
 function updateDecisionToggle() {
   const button = byId('decisionExpand'), expanded = !byId('decisionDialog').hidden;
+  byId('promptInput').hidden = expanded;
   button.hidden = !decisionQueue.length;
   button.textContent = expanded ? '−' : '＋';
-  button.setAttribute('aria-label', expanded ? '收合回答卡片' : '展開回答卡片');
-  button.title = expanded ? '收合回答卡片' : '展開回答卡片';
+  button.setAttribute('aria-label', expanded ? '收合回答卡片，回到輸入框' : '展開回答卡片');
+  button.title = expanded ? '收合回答卡片，回到輸入框' : '展開回答卡片';
 }
 function collapseDecisions() { byId('decisionDialog').hidden = true; updateDecisionToggle(); }
 function toggleDecisions() { if (byId('decisionDialog').hidden) openDecisions(); else collapseDecisions(); }
-function openDecisions() { byId('decisionDialog').hidden = false; updateDecisionToggle(); showDecision(); }
+function openDecisions() { byId('decisionDialog').hidden = false; updateDecisionToggle(); showDecision(); byId('decisionDialog').scrollTop = 0; }
 function showDecision() {
   const item = decisionQueue[decisionIndex];
   if (!item) { collapseDecisions(); return; }
@@ -1147,15 +1185,17 @@ function showDecision() {
 function moveDecision(direction) {
   decisionIndex = Math.max(0, Math.min(decisionQueue.length - 1, decisionIndex + direction));
   showDecision();
+  byId('decisionDialog').scrollTop = 0;
 }
 async function submitDecision(answer) {
   const value = answer.trim();
+  if (['接受限制並繼續建表', '暫停此專案建表'].includes(value) && currentTask?.draft?.unsupported?.length) return sendReply(value, '正在更新專案狀態…');
   if (!value || busy || !decisionQueue[decisionIndex]) return;
   decisionAnswers[decisionIndex] = value;
   updateDecisionSendHint();
   const unanswered = decisionQueue.findIndex((_, index) => !decisionAnswers[index]);
   if (unanswered < 0) { collapseDecisions(); return; }
-  decisionIndex = unanswered; showDecision();
+  decisionIndex = unanswered; showDecision(); byId('decisionDialog').scrollTop = 0;
 }
 function answerDecision() { return submitDecision(byId('decisionCustom').value); }
 
@@ -1201,6 +1241,9 @@ function renderState(data) {
   renderMode();
   const log = byId('chatLog');
   const messages = (data?.userTurns || []).map(userMessage);
+  const limits = draft?.unsupported || [];
+  const restrictionPending = limits.length > 0 && JSON.stringify(data?.limitationsAccepted || []) !== JSON.stringify(limits);
+  const paused = data?.projectPaused === true;
   const suggestions = draft?.suggestions || [];
   if (draft?.answer) messages.push(assistantMessage(draft.answer));
   messages.push(
@@ -1214,21 +1257,24 @@ function renderState(data) {
   for (const turn of data?.postBuildChat || []) {
     messages.push(userMessage(turn.user), assistantMessage(turn.answer));
   }
+  if (paused) { messages.splice(0, messages.length, ...((data?.userTurns || []).map(userMessage)), assistantMessage('此專案已暫停建表。你可以輸入新需求繼續討論。')); }
+  else if (restrictionPending) { messages.splice(0, messages.length, ...((data?.userTurns || []).map(userMessage)), assistantMessage('目前有以下限制，請先確認是否仍願意繼續建表：\n' + limits.join('\n'))); }
   const chat = data ? messages.join('') : '請在下方輸入想建立的試算表需求…';
   if (differentTask || log.innerHTML !== chat) {
     log.innerHTML = chat;
     log.scrollTop = log.scrollHeight;
   }
   if (data && draft) {
-    const incoming = (draft.questions || []).map(question => ({question, options:
+    let incoming = (draft.questions || []).map(question => ({question, options:
       draft.questionChoices?.find(item => item.question === question)?.options || []}));
     for (const suggestion of suggestions) incoming.push({question: '可選改善：' + suggestion, options: ['採用這項改善', '不採用，維持目前方案']});
-    const turnKey = JSON.stringify([data.runId, data.userTurns?.length || 0, incoming]);
+    if (restrictionPending) incoming = [{question: limits.join('\n') + '\n是否仍願意繼續建表？', options: ['接受限制並繼續建表', '暫停此專案建表']}];
+    const turnKey = JSON.stringify([data.runId, data.userTurns?.length || 0, paused, incoming]);
     if (!decisionSessions.has(turnKey)) decisionSessions.set(turnKey, {items: incoming, answers: [], index: 0});
     const session = decisionSessions.get(turnKey);
     if (turnKey !== decisionKey) {
       decisionQueue = session.items; decisionAnswers = session.answers; decisionIndex = session.index;
-      byId('decisionDialog').hidden = !incoming.length;
+      byId('decisionDialog').hidden = paused || !incoming.length;
     }
     updateDecisionSendHint();
     byId('decisionExpand').hidden = !decisionQueue.length;
@@ -1237,7 +1283,9 @@ function renderState(data) {
       showDecision();
     } else collapseDecisions();
     decisionKey = turnKey;
+    if (paused) { collapseDecisions(); byId('decisionExpand').hidden = true; }
   }
+  byId('planCard').classList.toggle('limited-project', Boolean(paused || restrictionPending));
   byId('planArea').textContent = draft?.plan || '尚未產生規劃方案。';
   if (data?.requestedMode === 'sync' && data.mode === 'quick') {
     byId('planArea').textContent = '依目前需求採用「單表建置」。核對方案後，可直接在這個任務建表。\n\n' + byId('planArea').textContent;
@@ -1271,6 +1319,8 @@ function renderState(data) {
 function updateActions() {
   const data = currentTask;
   const active = ['running', 'awaiting_auth', 'completed'].includes(data?.progress?.status) || Boolean(data?.completion);
+  const paused = data?.projectPaused === true;
+  const restrictionPending = Boolean(data?.draft?.unsupported?.length && JSON.stringify(data.limitationsAccepted || []) !== JSON.stringify(data.draft.unsupported));
   const editable = Boolean(data && data.canRevise !== false && !active);
   const hasInvitation = !byId('invitationBox').hidden;
   const editingMail = hasInvitation && !byId('mailEditBox').hidden;
@@ -1289,9 +1339,10 @@ function updateActions() {
   byId('btnConfirmMail').disabled = busy || editingMail;
   byId('btnSubmitMailEdit').disabled = busy || !editable;
   byId('btnPrepare').hidden = hasReview || data?.canRevise === false;
-  byId('btnPrepare').disabled = busy || !editable || !ready || editingMail;
+  byId('btnPrepare').disabled = paused || restrictionPending || busy || !editable || !ready || editingMail;
   byId('reviewBox').hidden = !hasReview || active;
-  byId('btnDeploy').disabled = busy || active || !hasReview || !ready || editingMail || !byId('reviewedInput').checked;
+  if (paused || restrictionPending) byId('planArea').textContent = paused ? '此專案已暫停建表。可回討論頁調整需求或重新確認限制。' : '請先回討論頁確認是否接受限制並繼續建表。';
+  byId('btnDeploy').disabled = paused || restrictionPending || busy || active || !hasReview || !ready || editingMail || !byId('reviewedInput').checked;
 }
 
 function renderProgress(data) {
@@ -1456,8 +1507,17 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
   </div>
 </dialog>
 <dialog id="updatesDialog" aria-labelledby="updatesTitle">
+  <div id="updatesContent" tabindex="0" aria-label="更新紀錄">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
   <h2 id="updatesTitle">更新修復</h2>
+  <h3>版本 2026.11.29.1</h3>
+  <ul>
+    <li>新增「支援功能」分類說明，可展開查看建表模式、運算模組及目前限制。</li>
+    <li>遇到無法支援的需求時先確認是否繼續；可暫停專案並輸入新需求。</li>
+    <li>新增同列四則運算、百分比、比較、條件及錯誤處理，可組合運用於表格。</li>
+    <li>改善逐題回答卡片的收合、捲動、輸入框及送出提示，並可取消回饋提醒勾選。</li>
+    <li>調整網站登入要求的權限及 Google 建表頁風格；新建 Apps Script 專案使用確認的檔案名稱。</li>
+  </ul>
   <h3>版本 2026.11.28.2</h3>
   <ul>
     <li>新增「織格範本」，生活、活動、行政各三種設計，可帶入需求繼續討論。</li>
@@ -1490,11 +1550,17 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
     <li>加強帳號一致性檢查與錯誤提示，協助切換回建表帳號。</li>
     <li>在登入頁與工作區提供使用說明，包含授權與常見問題的處理方式。</li>
   </ul>
-  <div class="feedback-actions">
+  </div>
+  <div class="feedback-actions updates-footer">
     <button type="button" class="btn" onclick="document.getElementById('updatesDialog').close()">關閉</button>
   </div>
 </dialog>
 <script>
+function openUpdatesDialog() {
+  const dialog = document.getElementById('updatesDialog');
+  dialog.showModal();
+  document.getElementById('updatesContent').scrollTop = 0;
+}
 // A press that starts inside a dialog must not close it when released outside.
 document.querySelectorAll('dialog').forEach(dialog => {
   let startedOutside = false;
@@ -1606,7 +1672,7 @@ document.addEventListener('click', event => {
   };
   function describe(button) {
     const label = button.getAttribute('aria-label') || button.textContent.trim().replace(/\s+/g, '');
-    if (button.id === 'decisionExpand') button.title = label === '收合回答卡片' ? '收合回答卡片' : '展開回答卡片，接續或修改答案';
+    if (button.id === 'decisionExpand') button.title = label === '收合回答卡片，回到輸入框' ? label : '展開回答卡片，接續或修改答案';
     else if (button.id === 'taskToggle') button.title = label === '收起側欄' ? '收起任務清單，留出更多畫面空間' : '展開任務清單與建表模式';
     else if (hints[button.id]) button.title = hints[button.id];
     else if (button.classList.contains('task-name')) button.title = '開啟任務：' + button.textContent;

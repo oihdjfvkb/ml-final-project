@@ -29,6 +29,7 @@ def describe_keywords(schema):
         'dropdownRows': '只適用於有 options 的欄位。data 只套已有資料列，沒有資料列時不套；sheet 套目前整欄（不含標題）。未指定時單表預設 sheet，分表模式預設 data。',
         'date': SINGLE_TABLE_FEATURES['date'] + '設 true 啟用，不可與 options、integer 併用。',
         'timeFrom': SINGLE_TABLE_FEATURES['timeFrom'],
+        'calculation': '同列通用運算：op 支援 add/subtract/multiply/divide/percent（比值顯示百分比）、eq/ne/gt/gte/lt/lte、if（三參數條件/成立/不成立）、abs、round（數值/小數位）、min/max、and/or/not。args 每項為 column 欄位 ID 或 value 常數，只能引用前面欄位，可串接衍生欄。來源空白時留空；錯誤預設留空，onError=zero 可改為零。兩模式可用，運算欄不可手動填寫或用作分配配對欄。',
         'integer': '限制輸入整數的最小值與最大值，例如 [0, 100]。',
     }.items():
         if key in column:

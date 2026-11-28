@@ -154,6 +154,19 @@ def reply_task(user_id: str, run_id: str, message: str) -> dict:
             raise ValueError("目前正在準備建表，請等候完成後再修改。")
         if any(state.get(key) for key in ("provisionedProject", "cloud", "webCallbackSecret", "sharedQuick")):
             raise ValueError("此任務已確認建表，請先完成目前任務，再提問或重新修改。")
+        limits = (state.get("draft") or {}).get("unsupported", [])
+        stop_message = re.fullmatch(r"(?:請|先)?(?:結束|停止|暫停|取消)(?:這次|這個|此)?(?:建表|建立表格|建表任務)(?:了|吧|即可)?[。！!\s]*", message)
+        if stop_message:
+            state["userTurns"].append(message)
+            state["projectPaused"] = True
+            write_state(state_path, state)
+            return format_task_response(directory, state)
+        if message in ("接受限制並繼續建表", "暫停此專案建表") and limits:
+            state["limitationsAccepted"] = list(limits) if message == "接受限制並繼續建表" else []
+            state["projectPaused"] = message == "暫停此專案建表"
+            write_state(state_path, state)
+            return format_task_response(directory, state)
+        state.pop("projectPaused", None)
         if message == "確認信件" and state["mode"] != "quick":
             invitation = (state.get("draft") or {}).get("invitation")
             if not invitation:
@@ -242,6 +255,8 @@ def format_task_response(directory: Path, state: dict) -> dict:
         "progress": progress,
         "completion": completion,
         "feedbackReminder": feedback_reminder(directory, completion),
+        "projectPaused": state.get("projectPaused", False),
+        "limitationsAccepted": state.get("limitationsAccepted", []),
         "reviewText": deployment_review(state["config"]) if state.get("config") else None,
         "reviewId": state.get("artifact"),
         "canRevise": can_edit,
@@ -312,6 +327,10 @@ def start_async_build(user_id, run_id, file_title, callback_url_template, *,
     with session_lock(directory):
         state = parse_json(state_path.read_text(encoding="utf-8"))
         draft = state.get("draft") or {}
+        if state.get("projectPaused"):
+            raise ValueError("此專案已暫停，請先調整需求或選擇繼續建表。")
+        if draft.get("unsupported") and state.get("limitationsAccepted") != draft["unsupported"]:
+            raise ValueError("請先單獨確認是否願意接受限制並繼續建表。")
         if not draft or draft.get("questions"):
             raise ValueError("請先產生方案並回答尚未確認的問題。")
         if state["mode"] != "quick" and (

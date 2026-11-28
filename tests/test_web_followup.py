@@ -118,6 +118,33 @@ class WebFollowupTests(unittest.TestCase):
     def assertOriginalUnchanged(self):
         self.assertEqual(self.original_bytes, (self.directory / "session.json").read_bytes())
 
+    def test_limitations_pause_and_accept_without_api_call(self):
+        self.state.pop("cloud", None)
+        self.state.pop("webCallbackSecret", None)
+        self.state["draft"] = {"plan": "部分功能", "questions": [], "unsupported": ["核心功能尚未支援"]}
+        main.write_state(self.directory / "session.json", self.state)
+        (self.directory / "web-completion.json").unlink()
+        service._set_progress(self.directory, "draft", "")
+        with patch.object(service, "run_planning_turn") as planning:
+            paused = service.reply_task("accountA", "original", "暫停此專案建表")
+            self.assertTrue(paused["projectPaused"])
+            resumed = service.reply_task("accountA", "original", "接受限制並繼續建表")
+            self.assertFalse(resumed["projectPaused"])
+            self.assertEqual(resumed["limitationsAccepted"], ["核心功能尚未支援"])
+            planning.assert_not_called()
+
+    def test_explicit_stop_pauses_without_calling_ai(self):
+        self.state.pop("cloud", None)
+        self.state.pop("webCallbackSecret", None)
+        main.write_state(self.directory / "session.json", self.state)
+        (self.directory / "web-completion.json").unlink()
+        service._set_progress(self.directory, "draft", "")
+        with patch.object(service, "run_planning_turn") as planning:
+            result = service.reply_task("accountA", "original", "結束建表了")
+            self.assertTrue(result["projectPaused"])
+            self.assertEqual(result["userTurns"][-1], "結束建表了")
+            planning.assert_not_called()
+
     def test_login_prompts_for_account_selection(self):
         flow = Mock()
         flow.authorization_url.return_value = ("https://accounts.google.com/test", "state")
@@ -130,6 +157,11 @@ class WebFollowupTests(unittest.TestCase):
             )
             self.assertEqual(build_flow.call_args.kwargs["scopes"], web_auth.WEB_SCOPES)
             self.assertEqual(flow.authorization_url.call_args.kwargs["login_hint"], "accountA")
+
+    def test_web_login_only_requests_identity_and_script_deployment_scopes(self):
+        self.assertEqual(set(web_auth.WEB_SCOPES), set(web_auth.MANAGEMENT_SCOPES + web_auth.IDENTITY_SCOPES))
+        for scope in ("drive", "spreadsheets", "script.send_mail", "script.scriptapp"):
+            self.assertNotIn("https://www.googleapis.com/auth/" + scope, web_auth.WEB_SCOPES)
 
     def test_home_shows_build_account_before_starting_task(self):
         client = app.test_client()
