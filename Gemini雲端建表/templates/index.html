@@ -326,6 +326,7 @@
 <body>
 {% set feedback_url = "https://forms.gle/8nVMoqrnvL5oDpWdA" %}
 {% set bug_report_url = "https://forms.gle/ydR1tWtpt4u2y1b96" %}
+{% set suggestion_url = "https://forms.gle/Ef9qVrbGG2vSqfqV8" %}
 {% if not user %}
 <header>
   <img class="brand" src="{{ url_for('brand_asset', asset='logo-name.png') }}" alt="織格 WeaveSheet">
@@ -361,6 +362,11 @@
       <button type="button" class="btn btn-outline rail-square" style="margin-top:var(--rail-button-size)" aria-label="開啟使用說明" onclick="document.getElementById('helpDialog').showModal()"><span>使用</span><span>說明</span></button>
       <button type="button" class="btn btn-clay-outline rail-square" aria-label="查看支援功能" onclick="document.getElementById('capabilitiesDialog').showModal()"><span>支援</span><span>功能</span></button>
       <button type="button" class="btn btn-outline rail-square" aria-label="查看更新修復" onclick="openUpdatesDialog()"><span>更新</span><span>修復</span></button>
+      {% if suggestion_url %}
+      <a href="{{ suggestion_url }}" class="btn btn-clay-outline rail-square" aria-label="心得建議" title="在新分頁開啟心得與建議表單" target="_blank" rel="noopener noreferrer"><span>心得</span><span>建議</span></a>
+      {% else %}
+      <button type="button" class="btn btn-clay-outline rail-square" aria-label="心得建議，表單尚未開放" title="心得與建議表單尚未開放" disabled><span>心得</span><span>建議</span></button>
+      {% endif %}
       <div class="rail-footer">
         <a href="{{ feedback_url }}" class="btn btn-outline rail-square feedback-link" aria-label="填寫使用回饋" target="_blank" rel="noopener noreferrer"><span>使用</span><span>回饋</span><span class="feedback-sparkles" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></span></a>
         <a href="{{ bug_report_url }}" class="btn btn-outline rail-square" aria-label="填寫錯誤回報" target="_blank" rel="noopener noreferrer"><span>錯誤</span><span>回報</span></a>
@@ -1486,6 +1492,7 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
   <h2 id="helpTitle">使用說明</h2>
   <p><strong>全程請使用同一個 Google 帳號。</strong> 登入織格及開啟 Google 建表頁時，請選擇同一個帳號。試算表會建立在這個帳號的 Google 雲端硬碟。</p>
   <p><strong>從織格範本開始。</strong> 工作區的「瀏覽範本」提供生活、活動與行政各三個設計。點截圖可放大查看，並可從說明中的按鈕查看成品或分表。按「使用這個設計」會將需求帶入新任務，你可以修改後再按「傳送」討論，確認方案後才會建表。</p>
+  <p><strong>心得建議。</strong> 工作區左側「更新修復」下方設有「心得建議」入口，可分享使用感受、喜歡的地方或改善建議，表單會在新分頁開啟。使用回饋與錯誤回報仍可從各自的入口填寫。</p>
   <p>窄螢幕的範本會改成直列。彈出視窗可按「關閉」、Esc，或點視窗外的遮罩返回。未確認的操作會取消。</p>
   <ol>
     <li><strong>驗證帳號。</strong> 在首頁點「使用 Google 帳號登入」，選擇要使用的帳號並完成 Google 授權。</li>
@@ -1510,6 +1517,10 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
   <div id="updatesContent" tabindex="0" aria-label="更新紀錄">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
   <h2 id="updatesTitle">更新修復</h2>
+  <h3>版本 2026.11.29.2</h3>
+  <ul>
+    <li>在「更新修復」下方新增「心得建議」入口，可在新分頁填寫表單。</li>
+  </ul>
   <h3>版本 2026.11.29.1</h3>
   <ul>
     <li>新增「支援功能」分類說明，可展開查看建表模式、運算模組及目前限制。</li>
