@@ -273,7 +273,12 @@
     dialog h2 { margin-top: 0; font-size: 1.1rem; }
     .template-entry { margin: 14px 0 10px; }
     .template-entry h2 { font-size: 1rem; font-weight: 700; margin: 0 0 4px; color: var(--primary); }
-    #templateDialog { width: min(880px, calc(100% - 24px)); max-height: 88vh; overflow: auto; }
+    #templateDialog { width: min(880px, calc(100% - 24px)); height: min(780px, 88dvh); max-height: 88dvh; overflow: hidden; box-sizing: border-box; }
+    #templateDialog[open] { display: flex; flex-direction: column; }
+    #templateDialog > :not(#templateGrid) { flex-shrink: 0; }
+    #templateGrid { min-height: 0; overflow-y: auto; flex: 1; padding-right: 8px; }
+    .template-footer { padding-top: 16px; margin-top: 8px; }
+    .template-card:last-child { border-bottom: 0; }
     .template-filters { display: flex; flex-wrap: wrap; gap: 8px; margin: 14px 0; }
     .template-filters button[aria-pressed="true"] { background: var(--primary, #315b41); color: white; }
     .template-card { display: grid; grid-template-columns: clamp(150px, 30%, 250px) minmax(0, 1fr) auto; gap: 16px; align-items: start; padding: 16px 0; border-bottom: 1px solid var(--border); }
@@ -359,7 +364,7 @@
     <aside class="task-sidebar" id="taskSidebar" aria-label="任務">
       <img class="brand" src="{{ url_for('brand_asset', asset='logo-name.png') }}" alt="織格 WeaveSheet">
       <section class="template-entry" aria-labelledby="templateEntryTitle">
-        <h2 id="templateEntryTitle">織表範本</h2>
+        <h2 id="templateEntryTitle">織格範本</h2>
         <button type="button" class="btn btn-outline" id="templateOpen" onclick="openTemplates()">瀏覽範本</button>
       </section>
       <fieldset class="mode-choices" id="modeChoices">
@@ -437,7 +442,7 @@
 
 <dialog id="templateDialog" aria-labelledby="templateTitle">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
-  <h2 id="templateTitle">織表範本</h2>
+  <h2 id="templateTitle">織格範本</h2>
   <p>挑選接近需求的設計，帶入討論後可自由修改，再確認建表。</p>
   <div class="template-filters" aria-label="範本分類">
     <button type="button" class="btn btn-outline" data-template-filter="all" aria-pressed="true" onclick="filterTemplates('all')">全部</button>
@@ -446,10 +451,10 @@
     <button type="button" class="btn btn-outline" data-template-filter="行政" aria-pressed="false" onclick="filterTemplates('行政')">行政</button>
   </div>
   <div id="templateGrid" data-preview-base="{{ url_for('static', filename='template-previews/') }}"></div>
-  <div class="feedback-actions"><button type="button" class="btn btn-outline" onclick="byId('templateDialog').close()">關閉</button></div>
+  <div class="feedback-actions template-footer"><button type="button" class="btn btn-outline" onclick="byId('templateDialog').close()">關閉</button></div>
 </dialog>
 
-<dialog id="templateImageDialog" aria-labelledby="templateImageTitle" onclick="closeTemplateImageOnBackdrop(event)">
+<dialog id="templateImageDialog" aria-labelledby="templateImageTitle">
   <div class="template-image-header">
     <h2 id="templateImageTitle">範本截圖</h2>
     <form method="dialog"><button class="btn btn-outline" autofocus>關閉</button></form>
@@ -712,7 +717,7 @@ function renderTemplates(category = 'all') {
   for (const template of weaveTemplates.filter(item => category === 'all' || item.category === category)) {
     const card = document.createElement('article');
     card.className = 'template-card';
-    const screenshot = template.screenshot && grid.dataset.previewBase + template.screenshot;
+    const screenshot = template.screenshot && grid.dataset.previewBase + template.screenshot + '?v=20261128-2';
     const preview = document.createElement(screenshot ? 'button' : 'div');
     preview.className = 'template-preview';
     if (screenshot) {
@@ -767,13 +772,6 @@ function renderTemplates(category = 'all') {
     card.append(media, details, button);
     grid.appendChild(card);
   }
-}
-
-function closeTemplateImageOnBackdrop(event) {
-  const dialog = event.currentTarget;
-  if (event.target !== dialog) return;
-  const {left, right, top, bottom} = dialog.getBoundingClientRect();
-  if (event.clientX < left || event.clientX > right || event.clientY < top || event.clientY > bottom) dialog.close();
 }
 
 function filterTemplates(category) {
@@ -1380,6 +1378,10 @@ function openFeedbackForm() {
 
 function cancelFeedbackReminder(event) {
   event.preventDefault();
+  if (feedbackPrompt?.required && !feedbackPrompt.opened) {
+    byId('feedbackDialog').close('cancel');
+    return;
+  }
   dismissFeedbackReminder();
 }
 
@@ -1431,7 +1433,9 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
 <dialog id="helpDialog" aria-labelledby="helpTitle">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
   <h2 id="helpTitle">使用說明</h2>
-  <p><strong>全程請使用同一個 Google 帳號。</strong> 請使用已獲准試用的信箱登入；如果無法登入，請將你的 Google 信箱告訴織格管理者。試算表會建立在這個帳號的 Google 雲端硬碟。</p>
+  <p><strong>全程請使用同一個 Google 帳號。</strong> 登入織格及開啟 Google 建表頁時，請選擇同一個帳號。試算表會建立在這個帳號的 Google 雲端硬碟。</p>
+  <p><strong>從織格範本開始。</strong> 工作區的「瀏覽範本」提供生活、活動與行政各三個設計。點截圖可放大查看，並可從說明中的按鈕查看成品或分表。按「使用這個設計」會將需求帶入新任務，你可以修改後再按「傳送」討論，確認方案後才會建表。</p>
+  <p>窄螢幕的範本會改成直列。彈出視窗可按「關閉」、Esc，或點視窗外的遮罩返回。未確認的操作會取消。</p>
   <ol>
     <li><strong>驗證帳號。</strong> 在首頁點「使用 Google 帳號登入」，選擇要使用的帳號並完成 Google 授權。</li>
     <li><strong>授權建表。</strong> 開啟 Google 建表頁時，請使用登入織格時的同一個帳號。</li>
@@ -1454,6 +1458,13 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
 <dialog id="updatesDialog" aria-labelledby="updatesTitle">
   <img class="dialog-brand" src="{{ url_for('brand_asset', asset='logo.png') }}" alt="織格">
   <h2 id="updatesTitle">更新修復</h2>
+  <h3>版本 2026.11.28.2</h3>
+  <ul>
+    <li>新增「織格範本」，生活、活動、行政各三種設計，可帶入需求繼續討論。</li>
+    <li>更新九張成品截圖，支援點擊放大，並提供陶紅棕色的成品與分表連結按鈕。</li>
+    <li>範本清單可獨立捲動，關閉按鈕固定在下方，窄螢幕改成直列。</li>
+    <li>所有遮罩視窗支援點外側背景關閉；確認視窗會視為取消。</li>
+  </ul>
   <h3>版本 2026.11.28.1</h3>
   <ul>
     <li>單表可選編輯後整列自動排序，並等待指定欄位填完再移動資料。</li>
@@ -1484,6 +1495,23 @@ refreshTaskList().catch(error => { byId('taskList').textContent = error.message;
   </div>
 </dialog>
 <script>
+// A press that starts inside a dialog must not close it when released outside.
+document.querySelectorAll('dialog').forEach(dialog => {
+  let startedOutside = false;
+  const outside = event => {
+    const bounds = dialog.getBoundingClientRect();
+    return event.target === dialog && (event.clientX < bounds.left || event.clientX > bounds.right ||
+      event.clientY < bounds.top || event.clientY > bounds.bottom);
+  };
+  dialog.addEventListener('pointerdown', event => { startedOutside = outside(event); });
+  dialog.addEventListener('click', event => {
+    const close = startedOutside && outside(event);
+    startedOutside = false;
+    if (!close) return;
+    if (typeof dialog.requestClose === 'function') dialog.requestClose('cancel');
+    else if (dialog.dispatchEvent(new Event('cancel', {cancelable: true}))) dialog.close('cancel');
+  });
+});
 (() => {
   const mobile = navigator.userAgentData?.mobile === true || /Android|iPhone|iPod|Mobile/i.test(navigator.userAgent);
   const narrowTouchScreen = window.matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) <= 600;

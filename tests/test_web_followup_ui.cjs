@@ -173,8 +173,10 @@ async function main() {
   assert.equal(feedback.get('feedbackOptOut').hidden, true);
   feedback.run('cancelFeedbackReminder({preventDefault() {}})');
   await feedback.run('dismissFeedbackReminder()');
-  assert.equal(feedback.get('feedbackDialog').open, true);
+  assert.equal(feedback.get('feedbackDialog').open, false);
   assert.equal(feedback.calls.filter(call => call.url.endsWith('/feedback-reminder')).length, 0);
+  feedback.run('renderState(currentTask)');
+  assert.equal(feedback.get('feedbackDialog').open, true);
   await feedback.run('openFeedbackForm()');
   assert.equal(feedback.get('feedbackDialog').open, false);
   assert.deepEqual(feedback.calls.at(-1).body, {opened: true, disable: false});
