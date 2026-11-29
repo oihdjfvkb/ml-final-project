@@ -171,10 +171,10 @@ def publish(directory, state, save, script_id, access, client_file=None, *, brow
     tag = "Gemini spreadsheet " + state["runId"]
     source = (directory / "Code.gs").read_text(encoding="utf-8")
     file_scoped = browser_init and cloud.get(
-        "fileScopedDrive", not cloud and os.environ.get("WEAVESHEET_FILE_SCOPED_DRIVE") == "1",
+        "fileScopedDrive", not cloud and os.environ.get("WEAVESHEET_FILE_SCOPED_DRIVE", "1") == "1",
     )
     sheets_api = file_scoped and cloud.get(
-        "fileScopedSheets", not cloud and os.environ.get("WEAVESHEET_FILE_SCOPED_SHEETS") == "1",
+        "fileScopedSheets", not cloud and os.environ.get("WEAVESHEET_FILE_SCOPED_SHEETS", "1") == "1",
     )
     if browser_init:
         if ("function doGet(event, runsAsAssignee) {" not in source or

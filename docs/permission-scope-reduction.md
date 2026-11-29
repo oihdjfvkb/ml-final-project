@@ -11,7 +11,7 @@
 - 原始執行範圍由 `cloud.py` 的 `SCRIPT_SCOPES` 管理。單表不要求寄送邀請，因此不請求 `script.send_mail`；分表模式若啟用邀請信仍使用寄信權限。
 - Drive 縮權試驗以 Advanced Drive service 的 `drive.file` 建立、尋找及管理本次工作流程的檔案，取代完整 Drive 範圍。外部 API 呼叫使用 `script.external_request`。
 - Sheets API 原型把表格讀寫及格式設定包在 `FileScopedSheets.gs`，並以 `SheetsTransport.gs` 批次回寫，目標是評估移除完整 `spreadsheets` 範圍。
-- `WEAVESHEET_FILE_SCOPED_DRIVE` 和 `WEAVESHEET_FILE_SCOPED_SHEETS` 是本機建置測試旗標，未設定時使用既有流程。Sheets API 原型不應被描述為已完成完整替換。
+- 新建網頁建表任務預設啟用 `drive.file` 與 Sheets API；將 `WEAVESHEET_FILE_SCOPED_DRIVE` 或 `WEAVESHEET_FILE_SCOPED_SHEETS` 設為 `0` 可在部署新任務時停用相應功能。已部署的任務沿用原本設定。
 
 ## 已取得的實測證據
 
