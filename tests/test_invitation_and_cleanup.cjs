@@ -224,6 +224,7 @@ function mockTab(id, name) {
         isChecked: () => checked,
         uncheck: () => { checked = false; },
         setValue: value => { status = value; },
+        setValues: values => { if (id === 11 || id === 22) values.forEach((v, i) => { childData[(id === 11 ? 0 : 1) + i][column - 1] = v[0]; }); },
         protect: () => {
           let label;
           const protection = {
@@ -265,6 +266,8 @@ Object.assign(correction.context, {
   },
   HtmlService: {createHtmlOutput: html => html},
 });
+correction.context.writeChildSubmissionStatus_(dataTabs, 3, '已送出');
+assert.deepEqual(childData.map(row => row[3]), ['已送出', '已送出']);
 const returnPage = correction.context.masterActionPage_({action: 'return', job: jobId, group: '0'});
 assert.match(returnPage, /同一分頁，可填多格/);
 assert.match(returnPage, /大學部/);
@@ -288,6 +291,7 @@ assert.deepEqual(sheetEdits.get(11), ['C2', 'F2']);
 assert.deepEqual(sheetEdits.get(22), []);
 assert.deepEqual(sheetEdits.get(33), ['A2']);
 assert.deepEqual(masterRows.map(row => row.slice(2, 4)), [[80, '未送出'], [90, '未送出'], [100, '已送出']]);
+assert.deepEqual(childData.map(row => row[3]), ['未送出', '未送出']);
 assert.match(correction.context.manageFromMaster('return', jobId, 0, {...returnToCell, sheetId: 22}), /維持原設定/);
 assert.deepEqual(sheetEdits.get(22), []);
 

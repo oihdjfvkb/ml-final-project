@@ -573,6 +573,7 @@ function returnForCorrection_({job, key, group}, approval) {
     saveJson_(key, group);
   }
   writeSubmissionStatus_(master.sheet, rowIndices, byId.get(config.workflow.statusColumn), '未送出');
+  writeChildSubmissionStatus_(tabs, byId.get(config.workflow.statusColumn), '未送出');
   const checkbox = submission.getRange('A2');
   checkbox.uncheck();
   const target = group.correction;

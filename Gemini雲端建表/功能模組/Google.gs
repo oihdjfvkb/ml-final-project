@@ -473,6 +473,14 @@ function writeSubmissionStatus_(sheet, rowIndices, statusColumn, status) {
   SpreadsheetApp.flush();
 }
 
+function writeChildSubmissionStatus_(tabs, statusColumn, status) {
+  for (const tab of tabs) {
+    if (tab.rows > 0) tab.sheet.getRange(2, statusColumn + 1, tab.rows, 1)
+      .setValues(Array.from({length: tab.rows}, () => [status]));
+  }
+  SpreadsheetApp.flush();
+}
+
 function reopenGroupData_(job, tabs, correction, group = {}) {
   const {config, owner} = job;
   const columns = config.workflow.editColumns.map(id => config.columns.findIndex(column => column.id === id) + 1);
@@ -526,6 +534,7 @@ function finalizeSubmission_({job, key, group}, fromAssignee = false) {
     requireThat_(group.status === 'writing', '送出狀態異常，請聯絡承辦人');
     if (!changes) changes = workflowPlan_(config, master.rows, group.assignee, readGroup_(config, sheets), true);
     writeBack_(master.sheet, changes, config.columns.findIndex(c => c.id === config.workflow.statusColumn));
+    writeChildSubmissionStatus_(sheets, config.columns.findIndex(c => c.id === config.workflow.statusColumn), '已送出');
     group.status = 'complete';
     group.submissionVersion = (group.submissionVersion ?? 0) + 1;
     delete group.correction;
