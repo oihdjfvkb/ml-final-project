@@ -17,11 +17,23 @@ SCRIPT_SCOPES = [AUTH + name for name in (
 MANAGEMENT_SCOPES = [AUTH + name for name in ("script.projects", "script.deployments")]
 
 
-def project_scopes(config):
+def project_scopes(config, *, file_scoped=False, sheets_api=False):
     """Single-sheet jobs have no invitation sending actions."""
-    if config.get("mode") == "quick":
-        return [scope for scope in SCRIPT_SCOPES if scope != AUTH + "script.send_mail"]
-    return list(SCRIPT_SCOPES)
+    scopes = [scope for scope in SCRIPT_SCOPES
+              if config.get("mode") != "quick" or scope != AUTH + "script.send_mail"]
+    if file_scoped:
+        scopes[scopes.index(AUTH + "drive")] = AUTH + "drive.file"
+        scopes.append(AUTH + "script.external_request")
+    if sheets_api:
+        if not file_scoped:
+            raise ValueError("Sheets API 縮權須一併使用 drive.file")
+        scopes.remove(AUTH + "spreadsheets")
+    return scopes
+
+
+def use_file_scoped_drive(source):
+    return source.replace("DriveApp.", "FileScopedDrive_.").replace(
+        "SpreadsheetApp.create(", "FileScopedDrive_.createSpreadsheet(")
 
 
 def credentials(client_file, *, creation_only=False):
@@ -158,6 +170,12 @@ def publish(directory, state, save, script_id, access, client_file=None, *, brow
 
     tag = "Gemini spreadsheet " + state["runId"]
     source = (directory / "Code.gs").read_text(encoding="utf-8")
+    file_scoped = browser_init and cloud.get(
+        "fileScopedDrive", not cloud and os.environ.get("WEAVESHEET_FILE_SCOPED_DRIVE") == "1",
+    )
+    sheets_api = file_scoped and cloud.get(
+        "fileScopedSheets", not cloud and os.environ.get("WEAVESHEET_FILE_SCOPED_SHEETS") == "1",
+    )
     if browser_init:
         if ("function doGet(event, runsAsAssignee) {" not in source or
                 "function masterInvitationSheetUrl_(" not in source):
@@ -180,7 +198,22 @@ def publish(directory, state, save, script_id, access, client_file=None, *, brow
             "runId": state["runId"], "parentId": state.get("revisionOf", ""), "parentUrl": previous,
             "fileTitle": state.get("fileTitle", ""),
         }) + ";\n"
-        source += "\n" + Path(__file__).with_name("Web初始化.gs").read_text(encoding="utf-8")
+        web_source = Path(__file__).with_name("Web初始化.gs").read_text(encoding="utf-8")
+        if file_scoped:
+            implementation, marker, entry = source.partition("\nfunction createGeneratedSpreadsheet() {")
+            if not marker:
+                raise ValueError("找不到建表程式入口，請重新產生建表設定")
+            source = use_file_scoped_drive(implementation) + marker + entry
+            web_source = use_file_scoped_drive(web_source)
+            web_source += "\n" + Path(__file__).with_name("FileScopedDrive.gs").read_text(encoding="utf-8")
+            web_source += "\n" + Path(__file__).with_name("SheetsTransport.gs").read_text(encoding="utf-8")
+            if sheets_api:
+                implementation, marker, entry = source.partition("\nfunction createGeneratedSpreadsheet() {")
+                source = implementation.replace("SpreadsheetApp.", "FileScopedSheets_.") + marker + entry
+                web_source = web_source.replace("SpreadsheetApp.", "FileScopedSheets_.")
+                source = source.replace(".forSpreadsheet(book)", ".forSpreadsheet(book.getId())")
+                web_source += "\n" + Path(__file__).with_name("FileScopedSheets.gs").read_text(encoding="utf-8")
+        source += "\n" + web_source
     source = "// " + tag + "\n" + source
     path = "/projects/" + script_id
 
@@ -203,8 +236,13 @@ def publish(directory, state, save, script_id, access, client_file=None, *, brow
             "timeZone": "Asia/Taipei", "runtimeVersion": "V8",
             "webapp": {"access": access, "executeAs": "USER_DEPLOYING"},
             "executionApi": {"access": "MYSELF"},
-            "oauthScopes": project_scopes(config),
+            "oauthScopes": project_scopes(config, file_scoped=file_scoped, sheets_api=sheets_api),
         }
+        if file_scoped:
+            manifest["dependencies"] = {"enabledAdvancedServices": [
+                {"userSymbol": "Drive", "version": "v3", "serviceId": "drive"},
+                {"userSymbol": "Sheets", "version": "v4", "serviceId": "sheets"},
+            ]}
         if browser_init:
             manifest["webapp"]["executeAs"] = "USER_ACCESSING"
             del manifest["executionApi"]
@@ -224,6 +262,10 @@ def publish(directory, state, save, script_id, access, client_file=None, *, brow
             if not blank or versions:
                 raise ValueError("專案已有程式或版本，請改用新建的空白專用 Apps Script 專案")
             cloud.update(scriptId=script_id, access=access, browserInit=browser_init)
+            if file_scoped:
+                cloud["fileScopedDrive"] = True
+            if sheets_api:
+                cloud["fileScopedSheets"] = True
             save()
             google_request(token, "PUT", path + "/content", {"files": [
                 {"name": "Code", "type": "SERVER_JS", "source": source},

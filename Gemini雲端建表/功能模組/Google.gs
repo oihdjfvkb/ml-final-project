@@ -459,6 +459,16 @@ function masterContext_(job) {
 }
 
 function writeBack_(sheet, changes, statusColumn) {
+  if (typeof SheetsTransport_ !== 'undefined') {
+    const cells = changes.flatMap(change => change.values.map(cell => ({
+      row: change.index + 2, column: cell.index, value: cell.value,
+    })));
+    SheetsTransport_.writeCells(sheet, cells);
+    if (statusColumn !== null) {
+      writeSubmissionStatus_(sheet, changes.map(change => change.index), statusColumn, '已送出');
+    }
+    return;
+  }
   for (const change of changes) {
     for (const cell of change.values) sheet.getRange(change.index + 2, cell.index + 1).setValue(literalCell_(cell.value));
   }
@@ -469,6 +479,12 @@ function writeBack_(sheet, changes, statusColumn) {
 }
 
 function writeSubmissionStatus_(sheet, rowIndices, statusColumn, status) {
+  if (typeof SheetsTransport_ !== 'undefined') {
+    SheetsTransport_.writeCells(sheet, rowIndices.map(index => ({
+      row: index + 2, column: statusColumn, value: status,
+    })));
+    return;
+  }
   for (const index of rowIndices) sheet.getRange(index + 2, statusColumn + 1).setValue(status);
   SpreadsheetApp.flush();
 }

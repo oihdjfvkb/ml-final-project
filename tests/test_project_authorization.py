@@ -19,6 +19,32 @@ class ProjectAuthorizationTests(unittest.TestCase):
     def test_split_keeps_invitation_permissions(self):
         self.assertEqual(project_scopes({'mode': 'sync'}), SCRIPT_SCOPES)
 
+    def test_file_scoped_drive_removes_full_drive_only(self):
+        scopes = project_scopes({'mode': 'quick'}, file_scoped=True)
+        self.assertNotIn(AUTH + 'drive', scopes)
+        self.assertIn(AUTH + 'drive.file', scopes)
+        self.assertIn(AUTH + 'spreadsheets', scopes)
+        self.assertIn(AUTH + 'script.external_request', scopes)
+        self.assertNotIn(AUTH + 'script.send_mail', scopes)
+
+    def test_sheets_api_omits_both_full_file_scopes(self):
+        scopes = project_scopes({'mode': 'sync'}, file_scoped=True, sheets_api=True)
+        self.assertNotIn(AUTH + 'spreadsheets', scopes)
+        self.assertNotIn(AUTH + 'drive', scopes)
+        self.assertIn(AUTH + 'drive.file', scopes)
+
+    def test_quick_sheets_api_keeps_mail_and_spreadsheet_scopes_out(self):
+        scopes = project_scopes({'mode': 'quick'}, file_scoped=True, sheets_api=True)
+        self.assertNotIn(AUTH + 'spreadsheets', scopes)
+        self.assertNotIn(AUTH + 'drive', scopes)
+        self.assertNotIn(AUTH + 'script.send_mail', scopes)
+        self.assertIn(AUTH + 'drive.file', scopes)
+        self.assertIn(AUTH + 'script.external_request', scopes)
+
+    def test_default_quick_scope_behavior_is_unchanged(self):
+        self.assertEqual(project_scopes({'mode': 'quick'}),
+                         [scope for scope in SCRIPT_SCOPES if scope != AUTH + 'script.send_mail'])
+
     def test_new_project_uses_file_title(self):
         state = {'runId': 'test', 'fileTitle': '學生成績'}
         with patch('cloud.google_request', return_value={'scriptId': 'test-id'}) as request:
