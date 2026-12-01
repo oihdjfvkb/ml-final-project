@@ -27,7 +27,10 @@ def project_scopes(config, *, file_scoped=False, sheets_api=False):
     if sheets_api:
         if not file_scoped:
             raise ValueError("Sheets API 縮權須一併使用 drive.file")
-        scopes.remove(AUTH + "spreadsheets")
+        # Installable spreadsheet edit triggers require a Sheets scope even
+        # when the rest of the spreadsheet access uses drive.file.
+        if not (config.get("autoSort") or config.get("inputBlocks")):
+            scopes.remove(AUTH + "spreadsheets")
     return scopes
 
 

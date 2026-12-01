@@ -41,6 +41,20 @@ class ProjectAuthorizationTests(unittest.TestCase):
         self.assertIn(AUTH + 'drive.file', scopes)
         self.assertIn(AUTH + 'script.external_request', scopes)
 
+    def test_edit_trigger_features_require_spreadsheet_scope(self):
+        for config in ({'mode': 'quick', 'autoSort': {'column': 'date'}},
+                       {'mode': 'quick', 'inputBlocks': [{'label': '新增'}]},
+                       {'mode': 'sync', 'autoSort': {'column': 'date'}}):
+            with self.subTest(config=config):
+                scopes = project_scopes(config, file_scoped=True, sheets_api=True)
+                self.assertIn(AUTH + 'spreadsheets', scopes)
+                self.assertIn(AUTH + 'drive.file', scopes)
+                self.assertNotIn(AUTH + 'drive', scopes)
+
+    def test_empty_edit_trigger_settings_do_not_expand_scope(self):
+        scopes = project_scopes({'mode': 'quick', 'inputBlocks': []}, file_scoped=True, sheets_api=True)
+        self.assertNotIn(AUTH + 'spreadsheets', scopes)
+
     def test_default_quick_scope_behavior_is_unchanged(self):
         self.assertEqual(project_scopes({'mode': 'quick'}),
                          [scope for scope in SCRIPT_SCOPES if scope != AUTH + 'script.send_mail'])

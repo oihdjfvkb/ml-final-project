@@ -1378,7 +1378,7 @@ function renderProgress(data) {
     const wasOpen = help?.open && help.dataset?.runId === data.runId;
     box.innerHTML = `<div class="alert authorization-alert"><strong>第 3 步：開啟 Google 建表頁</strong>
       <p class="account-warning"><strong>⚠ 注意</strong><br>${account}</p><p class="authorization-message">${escapeHtml(p.message)}</p>
-      <p class="authorization-notice">Google 可能顯示「未經驗證」。此專案尚未通過 Google 驗證，請先核對名稱與權限再決定是否允許。Drive 與試算表權限可存取、修改及刪除帳號中的檔案，用於建立與管理表格；寄信權限用於傳送邀請，自動執行權限用於送出回寫及排程。實際要求以 Google 畫面為準。</p>
+      <p class="authorization-notice">Google 可能顯示「未經驗證」。此專案尚未通過 Google 驗證，請先核對名稱與權限再決定是否允許。一般建表使用個別檔案權限；選用自動排序或置頂輸入區時，Google 另要求所有試算表的存取權，以建立編輯觸發器。寄信權限用於傳送邀請，自動執行權限用於送出回寫及排程；實際要求以 Google 畫面為準。</p>
       <a href="${escapeHtml(p.launchUrl)}" target="_blank" rel="noopener" class="btn">前往 Google 完成建表授權</a>
       <details id="authorizationAccountHelp" data-run-id="${escapeHtml(data.runId)}"${wasOpen ? ' open' : ''}>
         <summary>遇到帳號問題？</summary>
