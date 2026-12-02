@@ -66,9 +66,10 @@ function writeTable_(sheet, columns, rows, mode, headerRow = 1) {
   if (rows.length) sheet.getRange(firstDataRow, 1, rows.length, columns.length).setWrap(true);
 }
 
-function applyColumnValidation_(sheet, column, index, startRow, rowCount) {
+function applyColumnValidation_(sheet, column, index, startRow, rowCount,
+    newValidation = () => SpreadsheetApp.newDataValidation()) {
   if (rowCount < 1) return;
-  let rule = SpreadsheetApp.newDataValidation().setAllowInvalid(false);
+  let rule = newValidation().setAllowInvalid(false);
   if (column.options) {
     rule = rule.requireValueInList(column.options, true);
   } else if (column.date) {

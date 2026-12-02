@@ -68,11 +68,15 @@ function appendInputRecord_(sheet, spec, record, pendingKey, inputRow) {
     '提交位置已有其他公式，請核對下方明細');
   if (saved && digest(current) === fingerprint) return row;
   requireThat_(current.every(value => value === ''), '提交位置已有其他資料，請核對下方明細');
-  columns.forEach((column, i) => applyColumnValidation_(sheet, column, i, row, 1));
+  // Alias the native service so cloud.py's SpreadsheetApp. rewrite leaves it intact.
+  // Edit events supply a native sheet, including in Sheets API builds.
+  const nativeSpreadsheet = SpreadsheetApp;
+  columns.forEach((column, i) =>
+    applyColumnValidation_(sheet, column, i, row, 1, () => nativeSpreadsheet.newDataValidation()));
   if (!saved) saveJson_(pendingKey, pending);
   destination.setValues([record.map((value, i) => columns[i].calculation ? calculationFormula_(columns, columns[i].calculation, row) : columns[i].timeFrom ?
     timeFormula_(columns, columns[i].timeFrom, row) : literalCell_(value))]);
-  SpreadsheetApp.flush();
+  nativeSpreadsheet.flush();
   return row;
 }
 
@@ -105,7 +109,8 @@ function submitInputBlockOnEdit_(event) {
       } else {
         range.setValue(false);
       }
-      SpreadsheetApp.flush();
+      const nativeSpreadsheet = SpreadsheetApp;
+      nativeSpreadsheet.flush();
       properties_().deleteProperty(pendingKey);
     } catch (error) {
       range.setValue(false);
