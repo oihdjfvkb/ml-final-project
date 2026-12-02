@@ -42,6 +42,7 @@ function inputBlockRecord_(columns, block, input) {
 }
 
 function appendInputRecord_(sheet, spec, record, pendingKey, inputRow) {
+  // 記錄待確認的資料，讓中斷後重試時能辨認是否已寫入。
   const {columns, firstDataRow} = spec;
   const digest = values => Utilities.base64Encode(Utilities.computeDigest(
     Utilities.DigestAlgorithm.SHA_256, JSON.stringify(values)));
@@ -81,6 +82,7 @@ function appendInputRecord_(sheet, spec, record, pendingKey, inputRow) {
 }
 
 function submitInputBlockOnEdit_(event) {
+  // 只有勾選指定的送出格時，才讀取並處理輸入區資料。
   if (!event?.source || !event.range || event.value !== 'TRUE') return;
   const range = event.range;
   if (range.getNumRows() !== 1 || range.getNumColumns() !== 1) return;

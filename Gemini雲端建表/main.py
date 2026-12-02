@@ -306,6 +306,7 @@ def statistics_signature(statistics):
 
 
 def validate_config(config, mode, approved_statistics=None, approved_invitation=None):
+    # 檢查產生的設定，並保留使用者確認過的邀請信與統計需求。
     if approved_invitation is not None and isinstance(config, dict):
         workflow = config.get("workflow")
         if isinstance(workflow, dict):
@@ -735,6 +736,7 @@ def access_window_review(windows):
 
 
 def generate_build_config(client, state, save):
+    # 把已確認的方案交給模型產生 WSL，再轉成設定並檢查。
     mode = state["mode"]
     schema = schema_for_mode(mode)
     if mode != "quick":

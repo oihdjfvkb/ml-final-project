@@ -518,6 +518,7 @@ function submitFromLink(token) {
 }
 
 function finalizeSubmission_({job, key, group}, fromAssignee = false) {
+    // 送出前先確認分表狀態與使用者的送出權限。
     if (group.status === 'complete') return {submitted: true};
     requireThat_(group.status !== 'returning', '分表正在退回補正，請等承辦人完成後再送出');
     const config = job.config;
@@ -564,6 +565,7 @@ function runSyncNow(jobId) {
 }
 
 function syncJob_(jobId) {
+  // 逐份同步尚未送出的分表，並分開記錄各份的錯誤。
   const job = readyJob_(jobId);
   requireThat_(hasScheduledSync_(job.config), '此任務未選用定時同步');
   const master = masterContext_(job);

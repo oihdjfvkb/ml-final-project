@@ -109,6 +109,7 @@ def parse_args(s):
 
 # ---------- dumps ----------
 def dumps(c):
+    # 把支援的設定轉為精簡文字，供檢查或比較使用。
     workflow = c.get('workflow') or {}
     if 'submissionActor' in workflow:
         raise ValueError('不支援舊版 submissionActor 設定，請重新建立設定')
@@ -294,7 +295,7 @@ def _loads(text):
 
 
 def loads(text):
-    """將不完整或格式錯誤的模型輸出轉為可重試的驗證錯誤。"""
+    """將 WSL 展開為設定，格式不完整時回報可重試的錯誤。"""
     try:
         return _loads(text)
     except (IndexError, AttributeError, KeyError, TypeError) as error:

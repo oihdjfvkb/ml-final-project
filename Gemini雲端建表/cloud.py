@@ -18,6 +18,7 @@ MANAGEMENT_SCOPES = [AUTH + name for name in ("script.projects", "script.deploym
 
 
 def project_scopes(config, *, file_scoped=False, sheets_api=False):
+    # 依建表方式與選用功能決定 Apps Script 專案需要的權限。
     """Single-sheet jobs have no invitation sending actions."""
     scopes = [scope for scope in SCRIPT_SCOPES
               if config.get("mode") != "quick" or scope != AUTH + "script.send_mail"]
@@ -67,6 +68,7 @@ def credentials(client_file, *, creation_only=False):
 
 
 def provision_project(state, save, client_file=None, recover_script_id=None, *, authorization=None):
+    # 建立或接續 Apps Script 專案，並記錄部署進度。
     """Create a standalone project and persist its ID before any deployment."""
     if state.get("cloud", {}).get("scriptId"):
         raise ValueError("此任務已綁定部署專案，請用 --deploy 續跑")
