@@ -280,7 +280,7 @@ function sendInvitation_(jobId, index, fromOwnerPage, approval) {
     requireThat_(!/@example\.(com|org|net)$/i.test(group.assignee), '請使用自己控制的測試帳號');
     const url = ScriptApp.getService().getUrl();
     requireThat_(url && url.endsWith('/exec'), '請先部署 Web App');
-    const token = fromOwnerPage || job.config.workflow.allowAssigneeSubmit === false
+    const token = fromOwnerPage || job.config.workflow.allowAssigneeSubmit !== true
       ? null : Utilities.getUuid() + Utilities.getUuid();
     const message = invitationMessage_(jobId, job, group, fromOwnerPage, linkForInvitation_(url, token, group));
     if (fromOwnerPage) requireInvitationPreview_(approval, message);
@@ -392,8 +392,7 @@ function linkContext_(token, runsAsAssignee) {
   const binding = loadJson_(tokenKey_(token));
   requireThat_(Date.now() < binding.expiresAt, '連結已過期');
   const job = readyJob_(binding.jobId);
-  // Legacy invitation links supported submission before this flag existed.
-  requireThat_(job.config.workflow.allowAssigneeSubmit !== false, '此任務不允許填寫者自行送出');
+  requireThat_(job.config.workflow.allowAssigneeSubmit === true, '此任務不允許填寫者自行送出');
   const key = groupKey_(binding.jobId, binding.index);
   const group = loadJson_(key);
   const actor = email_(Session.getActiveUser().getEmail());

@@ -55,7 +55,7 @@ function harness() {
     config: {title: '成績登記表', mode: 'sync',
       columns: [{id: 'professor', label: '教授'}, {id: 'email', label: '信箱'}, {id: 'score', label: '成績'}, {id: 'status', label: '狀態'}],
       rows: [['陳教授', recipient, null, null]],
-      workflow: {assigneeColumn: 'email', editColumns: ['score'], statusColumn: 'status', submissionActor: 'assignee', minutes: 10, invitation: {subject: '{{欄位:教授}}成績填寫通知', body: '請填寫：{{分表連結}}'}},
+      workflow: {assigneeColumn: 'email', editColumns: ['score'], statusColumn: 'status', allowAssigneeSubmit: true, allowOwnerSubmit: true, minutes: 10, invitation: {subject: '{{欄位:教授}}成績填寫通知', body: '請填寫：{{分表連結}}'}},
     },
   };
   const group = {fileId: 'child-id', assignee: recipient, delivery: 'none'};

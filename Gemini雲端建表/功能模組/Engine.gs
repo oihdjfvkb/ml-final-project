@@ -102,11 +102,11 @@ function rowKey_(row, keyColumns, byId) {
 }
 
 function assigneeCanSubmit_(flow) {
-  return flow.allowAssigneeSubmit ?? (flow.submissionActor === 'assignee');
+  return flow.allowAssigneeSubmit;
 }
 
 function ownerCanSubmit_(flow) {
-  return flow.allowOwnerSubmit ?? true;
+  return flow.allowOwnerSubmit;
 }
 
 function hasScheduledSync_(config) {
@@ -264,7 +264,7 @@ function validateConfig_(config) {
     requireThat_(config.workflow === undefined, '快速建表沒有送出或同步設定');
   } else {
     const flow = config.workflow;
-    fieldsOnly_(flow, ['assigneeColumn', 'keys', 'editColumns', 'required', 'statusColumn', 'categoryColumn', 'submissionActor', 'allowAssigneeSubmit', 'allowOwnerSubmit', 'minutes', 'invitation', 'accessWindows'], '流程');
+    fieldsOnly_(flow, ['assigneeColumn', 'keys', 'editColumns', 'required', 'statusColumn', 'categoryColumn', 'allowAssigneeSubmit', 'allowOwnerSubmit', 'minutes', 'invitation', 'accessWindows'], '流程');
     if (flow.accessWindows !== undefined) {
       fieldsOnly_(flow.accessWindows, ['edit', 'submit'], '分表時間');
       for (const [action, window] of Object.entries(flow.accessWindows)) {
@@ -272,9 +272,8 @@ function validateConfig_(config) {
         requireThat_(action !== 'submit' || assigneeCanSubmit_(flow), '須啟用填寫者自行送出才能限制送出時間');
       }
     }
-    requireThat_(flow.submissionActor === undefined || ['owner', 'assignee'].includes(flow.submissionActor), '送出角色無效');
     for (const key of ['allowAssigneeSubmit', 'allowOwnerSubmit']) {
-      requireThat_(flow[key] === undefined || typeof flow[key] === 'boolean', key + ' 須為布林值');
+      requireThat_(typeof flow[key] === 'boolean', key + ' 須為布林值');
     }
     requireThat_(byId.has(flow.assigneeColumn) && byId.has(flow.statusColumn) &&
       flow.assigneeColumn !== flow.statusColumn && !config.columns[byId.get(flow.statusColumn)].options &&

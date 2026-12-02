@@ -18,6 +18,7 @@ from tkinter import messagebox, scrolledtext, simpledialog, ttk
 
 from invitation_review import format_invitation_review
 from main import access_window_review
+from keywords import submission_permissions
 
 HERE = Path(__file__).resolve().parent
 # Keep the GUI windowless while giving the command-line worker its piped stdin/stdout.
@@ -66,8 +67,7 @@ def deployment_review(config):
         lines.append("無")
     if config["mode"] != "quick":
         flow = config.get("workflow", {})
-        assignee = flow.get("allowAssigneeSubmit", flow.get("submissionActor") == "assignee")
-        owner = flow.get("allowOwnerSubmit", True)
+        assignee, owner = submission_permissions(flow)
         minutes = flow.get("minutes") if config["mode"] == "sync" else None
         lines += [
             "",
@@ -132,16 +132,17 @@ def local_usage_guide(config):
     lines = ["開啟總表，核對「資料」分頁的欄位和內容。"]
     flow = config.get("workflow")
     if flow:
+        assignee, owner = submission_permissions(flow)
         lines.extend([
             "承辦人：到總表「管理」的「全部填寫者」列點「寄送所有待寄邀請」。",
             "核對各封信的主旨、內文、分表連結和送出說明。信件文字在建表前確認。",
             "核對後按「確認並寄出」，等頁面列出各封結果。個別信件可以從對應填寫者的「寄送邀請」開啟。",
             "填寫者用受邀帳號開啟自己的分表。詳細步驟和寄送紀錄可在雲端使用說明中查看。",
         ])
-        if flow.get("allowAssigneeSubmit", flow.get("submissionActor") == "assignee"):
+        if assignee:
             lines.append("填寫者在「送出」分頁勾選送出，等狀態顯示已回寫並鎖定。")
             lines.append("承辦人可在總表「管理」退回已送出的分表，開放整份分表、單一分頁或同頁指定的多格供補正。")
-        if flow.get("allowOwnerSubmit", True):
+        if owner:
             lines.append("承辦人可在總表「管理」按「送出並回寫」。")
         lines.append("分表填寫期間，可在「管理」調整整份分表、分頁或儲存格的額外鎖定。")
         if config["mode"] == "sync" and flow.get("minutes"):

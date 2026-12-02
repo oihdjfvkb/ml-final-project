@@ -20,7 +20,7 @@ assert.equal(ctx.calculationFormula_(columns,{op:'if',args:[{value:true},{value:
 const writes=[],formats=[];
 ctx.writeTimeColumns_({getMaxRows:()=>10,getRange:(...range)=>({setFormulas:f=>writes.push({range,f}),setNumberFormat:f=>formats.push(f)})},columns,9);
 assert.equal(writes.length,2); assert.equal(writes[0].f.length,2); assert.deepEqual(formats,['0.00%']);
-const split={...config,mode:'submit',columns:[{id:'owner',label:'負責人'},...columns,{id:'status',label:'狀態'}],rows:[['a@example.com',2,3,'','','未送出']],workflow:{assigneeColumn:'owner',statusColumn:'status',keys:['owner'],editColumns:['price'],required:[]}};
+const split={...config,mode:'submit',columns:[{id:'owner',label:'負責人'},...columns,{id:'status',label:'狀態'}],rows:[['a@example.com',2,3,'','','未送出']],workflow:{assigneeColumn:'owner',statusColumn:'status',keys:['owner'],editColumns:['price'],required:[],allowAssigneeSubmit:true,allowOwnerSubmit:true}};
 assert.doesNotThrow(()=>ctx.validateConfig_(split));
 assert.throws(()=>ctx.validateConfig_({...split,workflow:{...split.workflow,editColumns:['amount']}}));
 const formula=ctx.calculationFormula_(split.columns,columns[2].calculation,2);

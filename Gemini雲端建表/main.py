@@ -15,6 +15,8 @@ from uuid import uuid4
 from jsonschema import Draft202012Validator
 
 from gemini import Client, GeminiError
+import wsl
+from wsl_prompt import HEAD as WSL_HEAD, SPEC as WSL_SPEC, SPLIT as WSL_SPLIT
 from invitation_review import format_invitation_review
 
 
@@ -181,23 +183,6 @@ PLANNING_SCHEMA = {
     "required": ["plan", "answer", "changes", "questions", "unsupported", "suggestions", "statistics"],
     "additionalProperties": False,
 }
-GENERATOR = (
-    "依使用者原話及已確認方案輸出完整 JSON。保留欄名、資料及已約定的欄位順序；欄位 ID 用英文。"
-    "沒有提供資料列時，rows 留空；資料列內未提供的值填 null。勿補造資料、選項或採用未確認的建議。"
-    "自由輸入欄省略 options 和 integer。僅在選單和選項明確確認後設定 options，不從初始資料推斷。"
-    "只有已確認變更下拉範圍時才填 dropdownRows。若單表已確認使用獨立輸入區，設定 inputBlocks，沿用欄位順序、必填與新增動作。未明確要求必填時 required 留空。"
-    "沿用核准統計的名稱、類型、分組、篩選、平均或加總來源及名額。在 column、groupBy 和 filters[].column 引用對應的欄位 ID，保留篩選原值。"
-    "無條件的全表筆數使用第一欄的非空白值；未約定欄位順序時，優先把每筆都有值的欄放第一欄。"
-    "收到驗證回饋時修正指定問題，重新輸出完整 JSON，保留其餘確認內容。"
-)
-SPLIT_GENERATOR = (
-    "同一信箱的資料歸同一分表，配對鍵在總表中須唯一，可用現有欄位組合。"
-    "分配信箱、配對鍵、類別及送出狀態不可編輯；送出狀態使用「未送出」及「已送出」文字，不設下拉選單。"
-    "兩個送出權限沿用核准值。舊方案未記錄時依需求設定，預設填寫者關閉、承辦人開啟。"
-    "邀請信沿用已核准的主旨、內文、換行、變數與個別文案。共用文案勿寫死個人的資料。"
-    "啟用同步、逐封或批次寄信、退回補正及調整鎖定均由承辦人操作，勿新增額外設定鍵。"
-)
-
 INVITATION_VARIABLES = (
     "邀請信主旨與內文可用 {{收件人信箱}}、{{表格名稱}} 和 {{欄位:欄名}}。"
     "欄名須與現有的固定資料欄位完全相同，例如 {{欄位:教授姓名}} 教授您好。"
@@ -302,8 +287,6 @@ def schema_for_mode(mode):
         schema["required"].append("workflow")
         properties["rows"]["minItems"] = 1
         workflow = properties["workflow"]
-        workflow["properties"].pop("submissionActor")
-        workflow["required"].extend(["allowAssigneeSubmit", "allowOwnerSubmit"])
         if mode == "submit":
             workflow["properties"].pop("minutes")
     return schema
@@ -372,16 +355,22 @@ def parse_json(text):
     return json.loads(text, parse_constant=invalid_constant)
 
 
-def validated_response(client, stage, prompt, messages, schema, validate, state, save):
+def validated_response(client, stage, prompt, messages, schema, validate, state, save, first_thinking=None, output_format=None):
     conversation = list(messages)
     for attempt in range(3):
-        text = client.call(stage, prompt, conversation, schema)
+        options = {}
+        if first_thinking is not None and attempt == 0:
+            options["thinking"] = first_thinking
+        if output_format is not None:
+            options["output_format"] = output_format
+        text = client.call(stage, prompt, conversation, schema, **options)
         try:
-            value = parse_json(text)
+            value = wsl.loads(text) if output_format == "wsl" else parse_json(text)
             validate(value)
             return value
         except ValueError as error:
-            feedback = f"修正以下驗證錯誤並重新輸出完整 JSON，保留原始需求。\n{error}"
+            expected_format = "WSL" if output_format == "wsl" else "JSON"
+            feedback = f"修正以下驗證錯誤並重新輸出完整 {expected_format}，保留原始需求。\n{error}"
             state.setdefault("feedback", []).append({"stage": stage, "feedback": feedback})
             save()
             conversation.extend([("model", text), ("user", feedback)])
@@ -753,7 +742,7 @@ def generate_build_config(client, state, save):
     draft = state.get("draft") or {}
     approved_submission = draft.get("submission")
     approved_sync = draft.get("syncMinutes") if mode == "sync" else None
-    prompt = GENERATOR if mode == "quick" else "\n".join((GENERATOR, SPLIT_GENERATOR))
+    prompt = "\n".join((WSL_HEAD, WSL_SPEC) if mode == "quick" else (WSL_HEAD, WSL_SPEC, WSL_SPLIT))
     messages = [("user", json.dumps({
         "mode": mode, "使用者原話": state["userTurns"], "已確認方案": state["approvedPlan"],
         **({"核准使用輸入區塊": draft["useInputBlocks"]} if "useInputBlocks" in draft else {}),
@@ -789,7 +778,7 @@ def generate_build_config(client, state, save):
 
     state["config"] = validated_response(
         client, "config", prompt, messages, schema,
-        validate, state, save,
+        validate, state, save, first_thinking="low" if mode == "quick" else None, output_format="wsl",
     )
     save()
 

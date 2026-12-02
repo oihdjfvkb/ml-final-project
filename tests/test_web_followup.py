@@ -17,6 +17,7 @@ if local_dependencies.is_dir():
     sys.path.insert(0, str(local_dependencies))
 
 import main
+import wsl
 import web_auth
 import web_service as service
 from app import app
@@ -105,7 +106,8 @@ class WebFollowupTests(unittest.TestCase):
             "approvedInvitation": self.invitation, "artifact": "original-artifact", "fileTitle": "原版成績表",
             "webCallbackSecret": "do-not-copy", "cloud": {"scriptId": "old-script"},
             "config": {"mode": "sync", "title": "原版成績表", "columns": [{"id": "name", "label": "姓名"}],
-                       "rows": [["虛構學生"]], "statistics": []},
+                       "rows": [["虛構學生"]], "statistics": [],
+                       "workflow": {"allowAssigneeSubmit": True, "allowOwnerSubmit": False}},
         }
         main.write_state(self.directory / "session.json", self.state)
         main.write_state(self.directory / "web-completion.json", {
@@ -310,9 +312,9 @@ class WebFollowupTests(unittest.TestCase):
     def test_config_keeps_confirmed_submission_permissions(self):
         state = copy.deepcopy(self.state)
         generated = copy.deepcopy(state["config"])
-        generated["workflow"] = {"allowAssigneeSubmit": False, "allowOwnerSubmit": True}
+        generated["workflow"] = {"assigneeColumn": "name", "keys": ["name"], "editColumns": ["name"], "required": [], "statusColumn": "name", "allowAssigneeSubmit": False, "allowOwnerSubmit": True}
         client = Mock()
-        client.call.return_value = json.dumps(generated)
+        client.call.return_value = wsl.dumps(generated)
         with patch.object(main, "validate_project") as validate:
             main.generate_build_config(client, state, lambda: None)
         for key, value in self.plan["submission"].items():
@@ -326,9 +328,9 @@ class WebFollowupTests(unittest.TestCase):
                     del state["draft"]["syncMinutes"]
                 else:
                     state["draft"]["syncMinutes"] = approved
-                generated = {**state["config"], "workflow": {"minutes": 15}}
+                generated = {**state["config"], "workflow": {"assigneeColumn": "name", "keys": ["name"], "editColumns": ["name"], "required": [], "statusColumn": "name", "allowAssigneeSubmit": False, "allowOwnerSubmit": True, "minutes": 15}}
                 client = Mock()
-                client.call.return_value = json.dumps(generated)
+                client.call.return_value = wsl.dumps(generated)
                 with patch.object(main, "validate_project"):
                     main.generate_build_config(client, state, lambda: None)
                 self.assertEqual(state["config"]["workflow"].get("minutes"), expected)
@@ -358,10 +360,10 @@ class WebFollowupTests(unittest.TestCase):
         self.assertEqual(formatted["invitationReview"], "")
         self.assertFalse(formatted["invitationConfirmed"])
         client = Mock()
-        client.call.return_value = json.dumps({
+        client.call.return_value = wsl.dumps({
             "mode": "quick", "title": "活動報名", "columns": [{"id": "name", "label": "姓名"}],
             "rows": [["虛構報名者"]],
-        }, ensure_ascii=False)
+        })
         with patch("builtins.input", return_value="確認"), contextlib.redirect_stdout(io.StringIO()):
             self.assertTrue(main.plan_interactively(client, state, lambda: None))
         main.generate_build_config(client, state, lambda: None)
@@ -406,10 +408,10 @@ class WebFollowupTests(unittest.TestCase):
             "columns": [{"id": field, "label": field} for field in ("id", "email", "score", "status")],
             "rows": [["A1", "reviewer@example.invalid", None, None]],
             "workflow": {"assigneeColumn": "email", "keys": ["id"], "editColumns": ["score"],
-                         "required": ["score"], "statusColumn": "status"},
+                         "required": ["score"], "statusColumn": "status", "allowAssigneeSubmit": True, "allowOwnerSubmit": False},
         }
         client = Mock()
-        client.call.return_value = json.dumps(config)
+        client.call.return_value = wsl.dumps(config)
         main.generate_build_config(client, state, lambda: None)
         self.assertEqual(state["config"]["workflow"]["accessWindows"], draft["accessWindows"])
         generation_schema = client.call.call_args.args[-1]

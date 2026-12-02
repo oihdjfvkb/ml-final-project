@@ -103,13 +103,12 @@ WORKFLOW = object_spec({
     "required": COLUMN_IDS,
     "statusColumn": COLUMN_ID,
     "categoryColumn": COLUMN_ID,
-    "submissionActor": {"type": "string", "enum": ["owner", "assignee"]},
     "allowAssigneeSubmit": {"type": "boolean"},
     "allowOwnerSubmit": {"type": "boolean"},
     "minutes": {"enum": [5, 10, 15, 30]},
     "accessWindows": ACCESS_WINDOW_SCHEMA,
     "invitation": INVITATION,
-}, ("assigneeColumn", "keys", "editColumns", "required", "statusColumn"))
+}, ("assigneeColumn", "keys", "editColumns", "required", "statusColumn", "allowAssigneeSubmit", "allowOwnerSubmit"))
 CALCULATION = object_spec({
     "op": {"enum": ["add", "subtract", "multiply", "divide", "percent", "eq", "ne", "gt", "gte", "lt", "lte", "if", "abs", "round", "min", "max", "and", "or", "not"]},
     "args": array_spec({"oneOf": [object_spec({"column": COLUMN_ID}, ("column",)), object_spec({"value": {"type": ["string", "number", "boolean"]}}, ("value",))]}, minItems=1, maxItems=8),
@@ -156,9 +155,11 @@ KEYWORD_TABLE = object_spec({
 
 
 def submission_permissions(workflow):
+    if any(type(workflow.get(key)) is not bool for key in ("allowAssigneeSubmit", "allowOwnerSubmit")):
+        raise ValueError("分表設定格式已不支援，請重新建立任務並確認送出權限。")
     return (
-        workflow.get("allowAssigneeSubmit", workflow.get("submissionActor") == "assignee"),
-        workflow.get("allowOwnerSubmit", True),
+        workflow["allowAssigneeSubmit"],
+        workflow["allowOwnerSubmit"],
     )
 
 

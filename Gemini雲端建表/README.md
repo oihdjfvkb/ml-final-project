@@ -285,6 +285,10 @@ python ".\簡易入口.py"
 
 ## 程式架構
 
+需求確認後，Gemini 以自訂精簡行式格式 WSL 輸出建表設定。網站主機或本機入口以 Python 將 WSL 展開為 JSON，執行完整設定檢查，再交由既有功能模組建表。WSL 是本專案的中間格式，與 Windows Subsystem for Linux 無關；展開由程式執行，不另呼叫 AI。需求規劃及建表後對話仍使用 JSON 回覆。
+
+分表設定須明確指定 `allowAssigneeSubmit` 和 `allowOwnerSubmit`，不再支援舊版 `submissionActor`。既有任務資料不會自動轉換；舊格式需重新建立設定。已部署的既有 Apps Script 不會因修改本機程式而自動更新。
+
 ### 整體流程
 
 ```mermaid
@@ -292,9 +296,9 @@ flowchart TD
     UI["本機 Tkinter 入口"] --> MAIN["Python 任務與多輪對話"]
     WEB["瀏覽器與 Flask"] --> SERVICE["網站任務與 Google OAuth"]
     SERVICE --> MAIN
-    MAIN --> AI["Gemini 規劃、提問及產生 JSON"]
+    MAIN --> AI["Gemini 規劃、提問及產生 WSL 設定"]
     AI --> MAIN
-    MAIN --> VALIDATE["Python 規格與 Apps Script Engine 驗證"]
+    MAIN --> VALIDATE["Python 展開 WSL 並以 Apps Script Engine 驗證"]
     VALIDATE --> BUILD["以通用模組生成 Code.gs"]
     BUILD --> PUBLISH["Google OAuth 與部署私有 Web App"]
     PUBLISH --> INIT["瀏覽器授權與初始化"]
@@ -345,7 +349,7 @@ flowchart TD
     TASK --> MAIN
     TASK -->|需求規劃| CLIENT
     MAIN -->|產生設定及建表後回答| CLIENT
-    CLIENT <-->|需求及 JSON 回覆| GEMINI
+    CLIENT <-->|需求、規劃 JSON 及建表設定 WSL| GEMINI
     TASK <--> STATE
     TASK -->|確認設定後產生程式| BUILD
     BUILD -->|Code.gs| DEPLOY
@@ -372,7 +376,7 @@ flowchart TD
 | --- | --- |
 | 使用者瀏覽器 | 網頁介面、登入狀態 Cookie、Google 授權頁，以及初始化完成通知的傳送。 |
 | 網站主機 | 團隊的 Gemini API key、各帳號 OAuth 憑證、任務對話、AI 呼叫紀錄、JSON 設定、程式產物與進度。 |
-| Gemini 服務 | 接收網站主機傳送的需求與對話，回傳規劃、回答及 JSON 設定。 |
+| Gemini 服務 | 接收網站主機傳送的需求與對話，回傳 JSON 格式的規劃與回答，以及 WSL 建表設定。 |
 | 建表者的 Google Drive 與 Apps Script | 總表、分表、使用說明、專案程式，以及寄信、鎖定、回寫和排程所需的執行紀錄與設定。 |
 
 目前 Google 建立專案的 API 請求由網站主機以使用者授權發起。需求對話會經過網站主機並傳給 Gemini，OAuth 憑證也保存在網站主機；現行架構尚未將 AI 改為校內模型，或改成由瀏覽器直接呼叫建表 API。

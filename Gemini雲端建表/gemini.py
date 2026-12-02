@@ -36,7 +36,7 @@ class Client:
         self.calls_dir = calls_dir
         self.calls_dir.mkdir(exist_ok=True)
 
-    def call(self, stage, system, messages, schema):
+    def call(self, stage, system, messages, schema, thinking=None, output_format=None):
         contents = []
         for role, value in messages:
             part = {"text": value}
@@ -44,13 +44,14 @@ class Client:
                 contents[-1]["parts"].append(part)
             else:
                 contents.append({"role": role, "parts": [part]})
-        generation_config = {"responseMimeType": "application/json"}
+        generation_config = {"responseMimeType": "text/plain" if output_format == "wsl" else "application/json"}
         if stage == "config":
-            # Google rejects the full workflow schema during constrained decoding.
-            # Keep it in the prompt and enforce it with the local validator.
-            system += "\n完整設定規格：\n" + json.dumps(schema, ensure_ascii=False)
+            if output_format != "wsl":
+                raise ValueError("設定生成僅支援 WSL 格式")
         else:
             generation_config["responseJsonSchema"] = api_schema(schema)
+        if thinking:
+            generation_config["thinkingConfig"] = {"thinkingLevel": thinking}
         payload = {
             "systemInstruction": {"parts": [{"text": system}]},
             "contents": contents,
